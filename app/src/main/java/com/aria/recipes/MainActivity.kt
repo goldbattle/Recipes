@@ -1,0 +1,304 @@
+package com.aria.recipes
+
+import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.AlarmClock
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.IntentCompat
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import java.io.File
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        context = this
+        Store.init(this)
+    }
+
+    companion object {
+        /** Outlives screens, so downloads and imports finish when you navigate away. */
+        val scope = MainScope()
+        lateinit var context: Context
+            private set
+    }
+}
+
+enum class Tab { Recipes, Browser, Settings }
+
+object Nav {
+    var tab by mutableStateOf(Tab.Recipes)
+    var recipe by mutableStateOf<String?>(null)
+    /** Recipe being edited (new or existing); saved only when you tap Save. */
+    var draft by mutableStateOf<Recipe?>(null)
+    var photo by mutableStateOf<File?>(null)
+    var busy by mutableStateOf<String?>(null)
+    /** A page for the Browser tab to load. */
+    var browse by mutableStateOf<String?>(null)
+
+    fun open(url: String) { browse = url; tab = Tab.Browser }
+    fun show(r: Recipe) { tab = Tab.Recipes; draft = null; recipe = r.id }
+    fun closeDraft() { draft?.let { Store.cleanup(it.id) }; draft = null }
+}
+
+/** What you've crossed off and how much you're making, per recipe, for as long as the app is running. */
+object Cook {
+    val crossed = mutableStateMapOf<String, Set<String>>()
+    val scale = mutableStateMapOf<String, Double>()
+}
+
+private val URL_RE = Regex("""https?://\S+""")
+
+/** Shared or pasted text: a link is downloaded and saved, anything else becomes a draft to check. */
+fun importText(text: String) {
+    val url = URL_RE.find(text)?.value?.trimEnd('.', ',', ')')
+    if (url != null && text.length - url.length < 200) return importUrl(url)
+    if (text.isBlank()) return toast("Nothing to import")
+    Nav.tab = Tab.Recipes
+    Nav.draft = parseText(text).copy(original = text.trim())
+}
+
+fun importUrl(url: String) {
+    Store.byUrl(url)?.let { return Nav.show(it) }
+    Nav.busy = "Getting recipe…"
+    App.scope.launch {
+        val r = runCatching { Store.fromUrl(url) }.getOrNull()
+        Nav.busy = null
+        if (r == null) {
+            // Some sites block plain downloads; the browser renders the page and detects it there.
+            Nav.open(url)
+        } else {
+            Store.save(r)
+            Nav.show(r)
+            toast("Saved “${r.name}”")
+        }
+    }
+}
+
+fun importImages(ctx: Context, uris: List<Uri>) {
+    Nav.busy = "Reading photos…"
+    App.scope.launch {
+        val r = runCatching { Store.draftFromImages(ctx, uris) }
+        Nav.busy = null
+        r.onSuccess { Nav.tab = Tab.Recipes; Nav.draft = it }.onFailure { toast(it.message ?: "Couldn't read the photos") }
+    }
+}
+
+fun clipboardText(ctx: Context) =
+    ctx.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+
+/** Starts a countdown in the Clock app without leaving the recipe. */
+fun startTimer(ctx: Context, seconds: Int, label: String) = try {
+    ctx.startActivity(
+        Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            .putExtra(AlarmClock.EXTRA_MESSAGE, label.take(40)).putExtra(AlarmClock.EXTRA_SKIP_UI, true),
+    )
+    val parts = listOf(seconds / 3600 to "hr", seconds % 3600 / 60 to "min", seconds % 60 to "sec").filter { it.first > 0 }
+    toast("Timer set: " + parts.joinToString(" ") { "${it.first} ${it.second}" })
+} catch (_: ActivityNotFoundException) {
+    toast("No clock app to run the timer")
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        C.dark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        enableEdgeToEdge()
+        setContent { AppTheme { Root() } }
+        if (savedInstanceState == null) handle(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    /** Things shared into the app: links, text messages, photos of a recipe card. */
+    private fun handle(i: Intent) {
+        val images = when (i.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return
+        }
+        if (images.isNotEmpty() && i.type.orEmpty().startsWith("image")) importImages(this, images)
+        else importText(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun Root() {
+        val web = remember { createWebView(this) }
+        BackHandler(Nav.photo != null || Nav.draft != null || Nav.recipe != null || Nav.tab != Tab.Recipes) {
+            when {
+                Nav.photo != null -> Nav.photo = null
+                Nav.tab == Tab.Browser && web.canGoBack() -> web.goBack()
+                Nav.tab != Tab.Recipes -> Nav.tab = Tab.Recipes
+                Nav.draft != null -> Nav.closeDraft()
+                else -> Nav.recipe = null
+            }
+        }
+        Box(Modifier.fillMaxSize().background(C.bg)) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) {
+                    when (Nav.tab) {
+                        Tab.Recipes -> RecipesTab()
+                        Tab.Browser -> BrowserScreen(web)
+                        Tab.Settings -> SettingsScreen()
+                    }
+                }
+                if (!WindowInsets.isImeVisible) TabBar()
+            }
+            AnimatedVisibility(Nav.photo != null, enter = fadeIn(), exit = fadeOut()) {
+                rememberLast(Nav.photo)?.let { PhotoOverlay(it) }
+            }
+            Nav.busy?.let { Busy(it) }
+        }
+    }
+}
+
+@Composable
+private fun Busy(text: String) = Box(
+    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)).clickable(remember { MutableInteractionSource() }, null) {},
+    contentAlignment = Alignment.Center,
+) {
+    Column(
+        Modifier.clip(RoundedCornerShape(16.dp)).background(C.card).padding(horizontal = 28.dp, vertical = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CircularProgressIndicator(color = C.tint, modifier = Modifier.size(32.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(text, fontSize = 15.sp, color = C.label)
+    }
+}
+
+@Composable
+private fun TabBar() = Column(Modifier.fillMaxWidth().background(C.bar)) {
+    Box(Modifier.fillMaxWidth().height(0.5.dp).background(C.separator))
+    Row(Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp)) {
+        TabItem(Tab.Recipes, "Recipes", Icons.AutoMirrored.Filled.MenuBook)
+        TabItem(Tab.Browser, "Browser", Icons.Filled.Explore)
+        TabItem(Tab.Settings, "Settings", Icons.Filled.Settings)
+    }
+}
+
+@Composable
+private fun RowScope.TabItem(tab: Tab, label: String, icon: ImageVector) {
+    val selected = Nav.tab == tab
+    val tint = if (selected) C.tint else C.secondary
+    Column(
+        Modifier.weight(1f).fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) {
+            // Tapping the current tab pops back to its root, like iOS.
+            if (selected && tab == Tab.Recipes) { Nav.closeDraft(); Nav.recipe = null }
+            Nav.tab = tab
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, label, tint = tint, modifier = Modifier.size(26.dp))
+        Text(label, fontSize = 10.sp, color = tint)
+    }
+}
+
+@Composable
+private fun SettingsScreen() {
+    val ctx = LocalContext.current
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        Nav.busy = "Importing…"
+        App.scope.launch {
+            val n = runCatching { Store.importPaprika(ctx, uri) }
+            Nav.busy = null
+            toast(n.fold({ "Imported $it recipes" }, { "Import failed: ${it.message}" }))
+        }
+    }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        Nav.busy = "Exporting…"
+        App.scope.launch {
+            val r = runCatching { Store.exportPaprika(ctx, uri) }
+            Nav.busy = null
+            toast(r.fold({ "Exported ${Store.recipes.size} recipes" }, { "Export failed: ${it.message}" }))
+        }
+    }
+    Page("Settings") {
+        item {
+            SectionHeader("Library")
+            Group {
+                Cell("Import from Paprika", chevron = true) { importer.launch(arrayOf("*/*")) }
+                Hairline()
+                Cell("Export Backup", chevron = true) {
+                    exporter.launch("Recipes ${java.time.LocalDate.now()}.paprikarecipes")
+                }
+            }
+            Footnote(
+                "Import reads a .paprikarecipes export (Paprika › Settings › Export Recipes); importing again updates, never duplicates. " +
+                    "Export writes the same format with every photo and original included, so it's a complete backup.",
+            )
+            SectionHeader("Adding recipes")
+            Group {
+                Text(
+                    "• Browser tab: open any recipe page, tap Save Recipe when it lights up.\n" +
+                        "• From any app: Share a link, a text message, or photos of a recipe card to Recipes.\n" +
+                        "• Recipes › + : scan photos, paste text, or type one in.",
+                    fontSize = 15.sp, color = C.label, lineHeight = 21.sp, modifier = Modifier.padding(16.dp),
+                )
+            }
+            SectionHeader("About")
+            Group { Cell("Recipes", "${Store.recipes.size}") }
+        }
+    }
+}
