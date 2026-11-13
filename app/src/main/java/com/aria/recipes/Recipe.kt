@@ -42,6 +42,8 @@ data class Recipe(
     /** Text exactly as it was shared or read off the photos, so nothing is lost to a bad parse. */
     val original: String = "",
     val imageUrl: String = "",
+    /** When it was last open for a while (cooking from it), epoch ms; 0 = never. */
+    val cooked: Long = 0,
     val created: String = LocalDateTime.now().format(STAMP),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -52,7 +54,7 @@ data class Recipe(
         .put("source", source).put("source_url", sourceUrl).put("categories", JSONArray(categories))
         .put("rating", rating).put("photo", photo)
         .put("photos", JSONArray(photos.map { JSONObject().put("filename", it).put("name", it) }))
-        .put("original", original).put("image_url", imageUrl).put("created", created).put("difficulty", "")
+        .put("original", original).put("image_url", imageUrl).put("created", created).put("difficulty", "").put("last_cooked", cooked)
 
     companion object {
         val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
@@ -73,7 +75,7 @@ data class Recipe(
             photos = j.optJSONArray("photos")?.let { a ->
                 (0 until a.length()).mapNotNull { a.optJSONObject(it)?.str("filename")?.takeIf { n -> SAFE_FILE.matches(n) } }
             }.orEmpty(),
-            original = j.str("original"), imageUrl = j.str("image_url"),
+            original = j.str("original"), imageUrl = j.str("image_url"), cooked = j.optLong("last_cooked"),
             created = j.str("created").ifEmpty { LocalDateTime.now().format(STAMP) },
         )
     }

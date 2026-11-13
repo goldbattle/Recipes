@@ -82,14 +82,20 @@ object Prefs {
     private lateinit var sp: android.content.SharedPreferences
     var blockAds by mutableStateOf(true)
         private set
+    var sort by mutableStateOf(Sort.Recent)
+        private set
 
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
         blockAds = sp.getBoolean("blockAds", true)
+        sort = Sort.entries.getOrElse(sp.getInt("sort", 0)) { Sort.Recent }
     }
 
-    fun setBlockAds(on: Boolean) { blockAds = on; sp.edit().putBoolean("blockAds", on).apply() }
+    fun updateBlockAds(on: Boolean) { blockAds = on; sp.edit().putBoolean("blockAds", on).apply() }
+    fun updateSort(s: Sort) { sort = s; sp.edit().putInt("sort", s.ordinal).apply() }
 }
+
+enum class Sort(val label: String) { Recent("Recently Cooked"), Name("A–Z"), Rating("Rating") }
 
 enum class Tab { Recipes, Browser, Settings }
 
@@ -308,7 +314,7 @@ private fun SettingsScreen() {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Block Ads", fontSize = 17.sp, modifier = Modifier.weight(1f))
                     androidx.compose.material3.Switch(
-                        Prefs.blockAds, Prefs::setBlockAds,
+                        Prefs.blockAds, Prefs::updateBlockAds,
                         colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = C.tint),
                     )
                 }

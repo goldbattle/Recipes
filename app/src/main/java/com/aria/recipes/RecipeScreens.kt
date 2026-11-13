@@ -61,6 +61,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -108,7 +113,6 @@ fun RecipesTab() {
 
 // ---------- List ----------
 
-private const val RATED = "\u0000rated"
 
 @Composable
 private fun RecipeList() {
@@ -120,19 +124,34 @@ private fun RecipeList() {
         if (it.isNotEmpty()) importImages(ctx, it)
     }
     val categories by remember { derivedStateOf { Store.recipes.flatMap { it.categories }.distinct().sortedBy { it.lowercase() } } }
-    val anyRated by remember { derivedStateOf { Store.recipes.any { it.rating > 0 } } }
     val shown by remember {
         derivedStateOf {
             val q = query.trim()
             Store.recipes.filter { r ->
-                (category.isEmpty() || (category == RATED && r.rating > 0) || category in r.categories) &&
+                (category.isEmpty() || category in r.categories) &&
                     (q.isEmpty() || r.name.contains(q, true) || r.ingredients.contains(q, true) ||
                         r.source.contains(q, true) || r.categories.any { it.contains(q, true) })
-            }.let { list -> if (category == RATED) list.sortedByDescending { it.rating } else list }
+            }.let { list ->
+                when (Prefs.sort) { // Store keeps A–Z order
+                    Sort.Name -> list
+                    Sort.Rating -> list.sortedByDescending { it.rating }
+                    Sort.Recent -> list.sortedWith(compareByDescending<Recipe> { it.cooked }.thenByDescending { it.created })
+                }
+            }
         }
     }
     Column(Modifier.fillMaxSize().background(C.plain).statusBarsPadding()) {
         NavBar {
+            Box {
+                var sortMenu by remember { mutableStateOf(false) }
+                IconAction(Icons.AutoMirrored.Filled.Sort, "Sort") { sortMenu = true }
+                DropdownMenu(sortMenu, { sortMenu = false }, containerColor = C.card) {
+                    Sort.entries.forEach { s ->
+                        DropdownMenuItem({ Text(s.label) }, { sortMenu = false; Prefs.updateSort(s) },
+                            trailingIcon = { if (Prefs.sort == s) Icon(Icons.Filled.Check, null, tint = C.tint) })
+                    }
+                }
+            }
             Box {
                 IconAction(Icons.Filled.Add, "Add recipe") { menu = true }
                 DropdownMenu(menu, { menu = false }, containerColor = C.card) {
@@ -151,10 +170,9 @@ private fun RecipeList() {
                 Text("Recipes", fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
             }
             item("search") { SearchField(query, "Search recipes and ingredients", { query = it }, Modifier.padding(horizontal = 16.dp)) }
-            if (categories.isNotEmpty() || anyRated) item("cats") {
+            if (categories.isNotEmpty()) item("cats") {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { Chip("All", category.isEmpty()) { category = "" } }
-                    if (anyRated) item { Chip("★ Rated", category == RATED) { category = if (category == RATED) "" else RATED } }
                     items(categories) { c -> Chip(c, category == c) { category = if (category == c) "" else c } }
                 }
             } else item("gap") { Spacer(Modifier.height(10.dp)) }
@@ -214,6 +232,14 @@ private fun RecipeDetail(r: Recipe) {
     DisposableEffect(Unit) { // you're cooking from it: don't let the screen sleep
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
+    }
+    // Open in the foreground for 90 s counts as cooking it: moves it to the top of Recently Cooked.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(r.id) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            delay(90_000)
+            Store[r.id]?.let { Store.save(it.copy(cooked = System.currentTimeMillis())) }
+        }
     }
     var tab by rememberSaveable(r.id) { mutableIntStateOf(0) }
     var bigPhoto by rememberSaveable(r.id) { mutableStateOf(false) }
