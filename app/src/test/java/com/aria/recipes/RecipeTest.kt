@@ -20,6 +20,20 @@ class RecipeTest {
         assertEquals("For the Marinade:", scaleLine("For the Marinade:", 2.0))
         assertEquals("750 g flour", scaleLine("500 g flour", 1.5))
         assertEquals("2.25 g salt", scaleLine("1.5 g salt", 1.5))
+        assertEquals("up to 1 1/3 cup warm water (120-130° F for instant yeast or 110-120°F)",
+            scaleLine("up to 2/3 cup warm water (120-130° F for instant yeast or 110-120°F)", 2.0))
+        assertEquals("1 cup milk (warmed to 110 degrees)", scaleLine("1/2 cup milk (warmed to 110 degrees)", 2.0))
+        // Real lines from recipe sites
+        assertEquals("2 to 2 1/2 cups (454g to 566g) lukewarm water", scaleLine("1 to 1 1/4 cups (227g to 283g) lukewarm water", 2.0))
+        assertEquals("3 cups (376g) all-purpose flour", scaleLine("1 and 1/2 cups (188g) all-purpose flour", 2.0))
+        assertEquals("1 ounces sugar (30g; about 3 tablespoons)", scaleLine(".5 ounces sugar (15g; about 1 1/2 tablespoons)", 2.0))
+        assertEquals("2 cup (10 ounces/284 grams) all-purpose flour", scaleLine("1 cup (5 ounces/142 grams) all-purpose flour", 2.0))
+        assertEquals("8 pounds (3.62 kilograms) apples, cut into ¾-inch pieces", scaleLine("4 pounds (1.81 kilograms) apples, cut into ¾-inch pieces", 2.0))
+        assertEquals("2 (14 ounce) cans tomatoes", scaleLine("1 (14 ounce) cans tomatoes", 2.0))
+        assertEquals("1 cup cream (at least 30% fat) (240 grams)", scaleLine("½ cup cream (at least 30% fat) (120 grams)", 2.0))
+        assertEquals("1/2 teaspoon salt", prettyAmount("0.5 teaspoon salt"))
+        assertEquals("1 1/3 cups milk", prettyAmount("1.333 cups milk"))
+        assertEquals("1.5 kg flour", prettyAmount("1.5 kg flour"))
         assertEquals(1, qtyEnd("2 eggs"))
         assertTrue(isHeader("For the Marinade:"))
     }
@@ -54,6 +68,11 @@ class RecipeTest {
         assertEquals("pinch of salt", r.ingredients.lines().last())
         assertEquals(3, steps(r.directions).size)
         assertEquals("Cream butter and sugar, then beat in the eggs.", steps(r.directions)[0])
+    }
+
+    @Test fun ocrCleanup() {
+        assertEquals("1 1/2 cups flour\nBake 1 hour.\n350F oven\n12 eggs", cleanOcr("11/2 cups flour\nBake1 hour.\n350F oven\n12 eggs"))
+        assertEquals(3600, timers(cleanOcr("Bake1 hour.")).single().second)
     }
 
     @Test fun headedText() {
@@ -97,6 +116,8 @@ class RecipeTest {
         assertEquals("Main Dishes", tso.categories.single())
         assertEquals(5, tso.rating)
         assertTrue(all.all { it.name.isNotBlank() && it.id.isNotBlank() })
+        // Every real ingredient line scales without blowing up.
+        for (r in all) for (l in r.ingredients.lines()) for (f in listOf(0.5, 1.5, 2.0, 3.0)) scaleLine(l, f)
         // Round trip through our own format
         assertEquals(tso, Recipe.fromJson(tso.toJson()))
     }

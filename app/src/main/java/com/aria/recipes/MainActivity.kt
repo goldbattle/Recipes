@@ -181,11 +181,12 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun Root() {
-        val web = remember { createWebView(this) }
+        // Created on first visit to the Browser tab: starting WebView costs launch time.
+        val web = remember { lazy { createWebView(this) } }
         BackHandler(Nav.photo != null || Nav.draft != null || Nav.recipe != null || Nav.tab != Tab.Recipes) {
             when {
                 Nav.photo != null -> Nav.photo = null
-                Nav.tab == Tab.Browser && web.canGoBack() -> web.goBack()
+                Nav.tab == Tab.Browser && web.value.canGoBack() -> web.value.goBack()
                 Nav.tab != Tab.Recipes -> Nav.tab = Tab.Recipes
                 Nav.draft != null -> Nav.closeDraft()
                 else -> Nav.recipe = null
@@ -196,7 +197,7 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.weight(1f)) {
                     when (Nav.tab) {
                         Tab.Recipes -> RecipesTab()
-                        Tab.Browser -> BrowserScreen(web)
+                        Tab.Browser -> BrowserScreen(web.value)
                         Tab.Settings -> SettingsScreen()
                     }
                 }

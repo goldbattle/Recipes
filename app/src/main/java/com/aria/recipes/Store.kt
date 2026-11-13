@@ -107,8 +107,9 @@ object Store {
 
     private fun fetch(url: String) = (URL(url).openConnection() as HttpURLConnection).run {
         setRequestProperty("User-Agent", UA)
-        connectTimeout = 10_000
-        readTimeout = 15_000
+        // Short: a site that stalls plain downloads gets opened in the Browser instead.
+        connectTimeout = 6_000
+        readTimeout = 8_000
         if (responseCode !in 200..299) error("HTTP $responseCode")
         inputStream
     }
@@ -141,7 +142,7 @@ object Store {
         }
         if (names.isEmpty()) error("Couldn't open the photos")
         val text = names.map { ocr(ctx, File(dir(draft.id), it)) }.filter { it.isNotBlank() }.joinToString("\n\n")
-        return parseText(text).copy(id = draft.id, photo = names.first(), photos = names, original = text)
+        return parseText(cleanOcr(text)).copy(id = draft.id, photo = names.first(), photos = names, original = text)
     }
 
     // ---------- Moving over from other apps ----------

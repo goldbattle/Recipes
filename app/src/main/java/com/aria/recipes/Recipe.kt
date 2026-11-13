@@ -102,18 +102,21 @@ private val FRACTIONS = mapOf(
     '⅜' to 3.0 / 8, '⅝' to 5.0 / 8, '⅞' to 7.0 / 8, '⅙' to 1.0 / 6, '⅚' to 5.0 / 6, '⅕' to 1.0 / 5,
 )
 private const val UF = "½⅓⅔¼¾⅛⅜⅝⅞⅙⅚⅕"
-private const val NUM = """(?:\d+\s+\d+/\d+|\d+/\d+|\d+\s*[$UF]|[$UF]|\d+(?:\.\d+)?)"""
+private const val NUM = """(?:\d+\s+(?:and\s+)?\d+/\d+|\d+/\d+|\d+(?:\s+and)?\s*[$UF]|[$UF]|\d+(?:\.\d+)?|\.\d+)"""
 private const val AMOUNT = """$NUM(?:\s*(?:-|–|to)\s*$NUM)?(?![\d/-])"""
 private val NUM_RE = Regex(NUM)
 /** Leading amount, after an optional bullet: "1 1/2", "½", "2-3", "4 to 6". "2-inch" and "1/2-inch" are sizes, not amounts. */
-private val QTY = Regex("""^(\s*(?:[-•*▢]\s*)?)($AMOUNT)""")
-private val PAREN_QTY = Regex("""\(($AMOUNT)""")
-private val METRIC = Regex("""^\s*(?:g|kg|mg|ml|mL|cl|dl|l|L|grams?|kilograms?|millilit(?:er|re)s?|lit(?:er|re)s?)\b""")
+private val QTY = Regex("""^(\s*(?:[-•*▢]\s*)?(?:(?:about|approx\.?|approximately|up to|scant|heaping|generous)\s+)?)($AMOUNT)""", RegexOption.IGNORE_CASE)
+private const val UNITS = """g|gr|grams?|kg|kilograms?|mg|ml|l|lit(?:er|re)s?|millilit(?:er|re)s?|oz|ounces?|fl\.?\s?oz|lbs?|pounds?|cups?|tbsps?|tablespoons?|tsps?|teaspoons?|sticks?|pints?|quarts?"""
+private val PAREN = Regex("""\(([^()]*)\)""")
+/** Inside parentheses only amounts with a unit scale: "(30ml)", "(5 ounces/142 grams)"; not "(120-130° F)" or "(2 inch)". */
+private val UNIT_AMOUNT = Regex("""(?<![\d.])($AMOUNT)(?=\s*(?:$UNITS)\b)""", RegexOption.IGNORE_CASE)
+private val METRIC = Regex("""^\s*(?:g|gr|kg|mg|ml|mL|cl|dl|l|L|grams?|kilograms?|millilit(?:er|re)s?|lit(?:er|re)s?)\b""")
 
 fun parseNum(s: String): Double {
     val t = s.trim()
-    FRACTIONS[t.last()]?.let { return (t.dropLast(1).trim().toIntOrNull() ?: 0) + it }
-    return t.split(Regex("\\s+")).sumOf { p ->
+    FRACTIONS[t.last()]?.let { return (t.dropLast(1).trim().removeSuffix("and").trim().toIntOrNull() ?: 0) + it }
+    return t.split(Regex("\\s+")).filter { it != "and" }.sumOf { p ->
         if ('/' in p) p.substringBefore('/').toDouble() / p.substringAfter('/').toDouble() else p.toDouble()
     }
 }
@@ -140,8 +143,8 @@ private fun scaleAmount(q: String, f: Double, decimal: Boolean) = NUM_RE.replace
 }
 
 /**
- * Scales the leading amount and metric/unit amounts in parentheses: "2 tablespoons (30ml)" x1.5 ->
- * "3 tablespoons (45ml)". A parenthesis right after the count is a package size and stays: "2 (14-ounce) cans".
+ * Scales the leading amount and unit amounts in parentheses: "2 tablespoons (30ml)" x1.5 ->
+ * "3 tablespoons (45ml)". A parenthesis right after the count is a package size and stays: "2 (14 ounce) cans".
  */
 fun scaleLine(line: String, f: Double): String {
     if (f == 1.0) return line
@@ -149,10 +152,19 @@ fun scaleLine(line: String, f: Double): String {
     val end = lead?.range?.last?.plus(1) ?: 0
     val tail = line.substring(end)
     val head = lead?.let { it.groupValues[1] + scaleAmount(it.groupValues[2], f, METRIC.containsMatchIn(tail)) }.orEmpty()
-    return head + PAREN_QTY.replace(tail) { m ->
-        if (lead != null && tail.substring(0, m.range.first).isBlank()) m.value
-        else "(" + scaleAmount(m.groupValues[1], f, METRIC.containsMatchIn(tail.substring(m.range.last + 1)))
+    return head + PAREN.replace(tail) { m ->
+        if (lead != null && tail.substring(0, m.range.first).isBlank()) return@replace m.value
+        val inner = m.groupValues[1]
+        "(" + UNIT_AMOUNT.replace(inner) { a -> scaleAmount(a.value, f, METRIC.containsMatchIn(inner.substring(a.range.last + 1))) } + ")"
     }
+}
+
+/** "0.5 teaspoon salt" -> "1/2 teaspoon salt", as sites mean it; metric amounts stay decimal. */
+fun prettyAmount(line: String): String {
+    val m = QTY.find(line) ?: return line
+    val tail = line.substring(m.range.last + 1)
+    if ('.' !in m.groupValues[2] || METRIC.containsMatchIn(tail)) return line
+    return m.groupValues[1] + NUM_RE.replace(m.groupValues[2]) { fmtNum(parseNum(it.value)) } + tail
 }
 
 /** Where the leading amount ends, so it can be drawn bold. */
@@ -242,6 +254,14 @@ fun parseText(text: String): Recipe {
     )
 }
 
+/** Fixes spaces OCR tends to drop: "11/2 cups" -> "1 1/2 cups", "Bake1 hour" -> "Bake 1 hour". */
+fun cleanOcr(text: String) = text.lines().joinToString("\n") { l ->
+    l.replace(Regex("""^(\s*\d)([1-7]/[2348])\b""")) { m ->
+        val (n, d) = m.groupValues[2].split('/').map { it.toInt() }
+        if (n < d) "${m.groupValues[1]} ${m.groupValues[2]}" else m.value
+    }.replace(Regex("""([a-zA-Z])(\d)"""), "$1 $2")
+}
+
 /** Joins wrapped lines back into steps: a new step starts after a blank line, a numbered/bulleted line, or a full stop. */
 private fun paragraphs(lines: List<String>): String {
     val out = mutableListOf<String>()
@@ -273,7 +293,7 @@ fun ogImage(html: String) = OG_IMAGE.firstNotNullOfOrNull { it.find(html)?.group
 /** Finds a schema.org Recipe among a page's JSON-LD blocks; null when the page has none worth saving. */
 fun recipeFromLd(blocks: List<String>, url: String, fallbackImage: String = ""): Recipe? {
     val r = blocks.firstNotNullOfOrNull { runCatching { findRecipe(JSONTokener(it.trim()).nextValue()) }.getOrNull() } ?: return null
-    val ingredients = strings(r.opt("recipeIngredient") ?: r.opt("ingredients")).map(::cleanHtml).filter { it.isNotBlank() }
+    val ingredients = strings(r.opt("recipeIngredient") ?: r.opt("ingredients")).map { prettyAmount(cleanHtml(it)) }.filter { it.isNotBlank() }
     val steps = howTo(r.opt("recipeInstructions"))
     if (ingredients.isEmpty() && steps.isEmpty()) return null
     val image = image(r.opt("image")).ifBlank { fallbackImage }
