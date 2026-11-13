@@ -49,7 +49,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
@@ -238,7 +240,9 @@ private fun RecipeDetail(r: Recipe) {
     LaunchedEffect(r.id) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             delay(90_000)
-            Store[r.id]?.let { Store.save(it.copy(cooked = System.currentTimeMillis())) }
+            val now = System.currentTimeMillis()
+            Store[r.id]?.takeIf { cur -> cur.history.none { now - it.time < 6 * 3_600_000L } }
+                ?.let { Store.save(it.copy(history = listOf(Cooking(now, auto = true)) + it.history)) }
         }
     }
     var tab by rememberSaveable(r.id) { mutableIntStateOf(0) }
@@ -266,7 +270,7 @@ private fun RecipeDetail(r: Recipe) {
                 var dx = 0f
                 val threshold = 60.dp.toPx()
                 detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
-                    if (dx < -threshold) tab = minOf(tab + 1, 2) else if (dx > threshold) tab = maxOf(tab - 1, 0)
+                    if (dx < -threshold) tab = minOf(tab + 1, 3) else if (dx > threshold) tab = maxOf(tab - 1, 0)
                 }) { _, d -> dx += d }
             },
             contentPadding = PaddingValues(bottom = 40.dp),
@@ -281,7 +285,7 @@ private fun RecipeDetail(r: Recipe) {
             item("head") { Header(r, scale, bigPhoto) { bigPhoto = !bigPhoto } }
             stickyHeader("tabs") {
                 Box(Modifier.fillMaxWidth().background(C.bg).padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    Segmented(listOf("Ingredients", "Directions", "Notes"), tab) { tab = it }
+                    Segmented(listOf("Ingredients", "Directions", "Notes", "History"), tab) { tab = it }
                 }
             }
             item("body") {
@@ -297,7 +301,8 @@ private fun RecipeDetail(r: Recipe) {
                     when (t) {
                         0 -> Ingredients(r, scale, crossed, toggle)
                         1 -> Directions(r, crossed, toggle)
-                        else -> Notes(r)
+                        2 -> Notes(r)
+                        else -> History(r)
                     }
                 }
             }
@@ -424,6 +429,71 @@ private fun withTimers(s: String, label: String, ctx: Context) = buildAnnotatedS
         at = range.last + 1
     }
     append(s.substring(at))
+}
+
+private val HISTORY_DATE = java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy")
+
+@Composable
+private fun History(r: Recipe) = Column(Modifier.padding(horizontal = 16.dp)) {
+    Button("I Cooked This Today", Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Store.save(r.copy(history = listOf(Cooking(System.currentTimeMillis(), auto = false)) + r.history))
+    }
+    Footnote("A recipe kept open for a while is logged automatically (Auto). Tap a date to change it; add a note or photos to remember the occasion.")
+    r.history.forEach { CookingCard(r, it) }
+}
+
+@Composable
+private fun CookingCard(r: Recipe, h: Cooking) {
+    val ctx = LocalContext.current
+    var confirm by remember { mutableStateOf(false) }
+    // Entries are matched by time; edits read the stored recipe so nothing written meanwhile is lost.
+    fun update(old: Long, change: (Cooking) -> Cooking?) = Store[r.id]?.let { cur ->
+        Store.save(cur.copy(history = cur.history.mapNotNull { if (it.time == old) change(it) else it }.sortedByDescending { it.time }))
+    }
+    val addPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        App.scope.launch {
+            val names = withContext(Dispatchers.IO) { uris.mapNotNull { runCatching { Store.importPhoto(ctx, it, Store.dir(r.id), 1600) }.getOrNull() } }
+            update(h.time) { it.copy(photos = it.photos + names) }
+        }
+    }
+    val zone = java.time.ZoneId.systemDefault()
+    val at = java.time.Instant.ofEpochMilli(h.time).atZone(zone)
+    Group(Modifier.padding(top = 12.dp)) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clickable {
+                android.app.DatePickerDialog(ctx, { _, y, m, d ->
+                    val t = at.withYear(y).withMonth(m + 1).withDayOfMonth(d).toInstant().toEpochMilli()
+                    update(h.time) { it.copy(time = t) }
+                }, at.year, at.monthValue - 1, at.dayOfMonth).show()
+            }) {
+                Text(at.format(HISTORY_DATE), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (h.auto) "Auto · was open a while" else "Cooked", fontSize = 13.sp, color = if (h.auto) C.secondary else C.tint)
+            }
+            if (h.auto) TextAction("Confirm") { update(h.time) { it.copy(auto = false) } }
+            IconAction(Icons.Filled.Delete, "Delete") { confirm = true }
+        }
+        Hairline()
+        TextArea(h.note, "Add a note: the occasion, who was there, what you changed…", 44.dp) { n -> update(h.time) { it.copy(note = n) } }
+        LazyRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(h.photos, key = { it }) { n ->
+                val f = Store.file(r, n)
+                Box {
+                    Thumb(f, Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)).clickable { Nav.photo = f })
+                    Icon(Icons.Filled.Cancel, "Remove", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp)
+                        .clickable { update(h.time) { it.copy(photos = it.photos - n) } })
+                }
+            }
+            item("add") {
+                Box(Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)).background(C.fill)
+                    .clickable { addPhotos.launch(PickVisualMediaRequest(ImageOnly)) }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.AddPhotoAlternate, "Add photos", tint = C.tint)
+                }
+            }
+        }
+    }
+    if (confirm) ConfirmDialog("Delete this entry?", "Delete", "Its note and photos are removed.", { confirm = false }) {
+        update(h.time) { null }
+    }
 }
 
 @Composable

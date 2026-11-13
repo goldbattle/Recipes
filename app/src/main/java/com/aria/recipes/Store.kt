@@ -78,7 +78,8 @@ object Store {
     /** Drops photos a recipe no longer uses, or the whole folder of a draft that was never saved. */
     fun cleanup(id: String) {
         val r = get(id) ?: return run { dir(id).deleteRecursively() }
-        dir(id).listFiles()?.forEach { if (it.name != "recipe.json" && it.name != r.photo && it.name !in r.photos) it.delete() }
+        dir(id).listFiles()?.forEach { if (it.name != "recipe.json" && it.name != r.photo && it.name !in r.photos &&
+            r.history.none { h -> it.name in h.photos }) it.delete() }
     }
 
     // ---------- Photos ----------
@@ -166,6 +167,11 @@ object Store {
                         else name.also { File(d, it).writeBytes(Base64.getMimeDecoder().decode(o.str("data"))) }
                     }
                     r = r.copy(photos = kept)
+                    val historyPhotos = r.history.flatMap { it.photos }.toSet() // only names fromJson accepted
+                    j.optJSONArray("cook_history_photos")?.let { a ->
+                        for (i in 0 until a.length()) a.optJSONObject(i)?.takeIf { it.str("filename") in historyPhotos }
+                            ?.let { File(d, it.str("filename")).writeBytes(Base64.getMimeDecoder().decode(it.str("data"))) }
+                    }
                     write(r)
                     out += r
                 }
@@ -184,6 +190,9 @@ object Store {
             for (r in recipes.toList()) {
                 val j = r.toJson()
                 file(r, r.photo).takeIf { r.photo.isNotEmpty() && it.exists() }?.let { j.put("photo_data", b64.encodeToString(it.readBytes())) }
+                j.put("cook_history_photos", JSONArray(r.history.flatMap { it.photos }.map { file(r, it) }.filter { it.exists() }.map {
+                    JSONObject().put("filename", it.name).put("data", b64.encodeToString(it.readBytes()))
+                }))
                 j.put("photos", JSONArray(r.photos.map { file(r, it) }.filter { it.exists() }.map {
                     JSONObject().put("filename", it.name).put("name", it.name).put("data", b64.encodeToString(it.readBytes()))
                 }))

@@ -42,8 +42,8 @@ data class Recipe(
     /** Text exactly as it was shared or read off the photos, so nothing is lost to a bad parse. */
     val original: String = "",
     val imageUrl: String = "",
-    /** When it was last open for a while (cooking from it), epoch ms; 0 = never. */
-    val cooked: Long = 0,
+    /** Times it was cooked, newest first: logged automatically or added by you, with notes and photos. */
+    val history: List<Cooking> = emptyList(),
     val created: String = LocalDateTime.now().format(STAMP),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -54,7 +54,13 @@ data class Recipe(
         .put("source", source).put("source_url", sourceUrl).put("categories", JSONArray(categories))
         .put("rating", rating).put("photo", photo)
         .put("photos", JSONArray(photos.map { JSONObject().put("filename", it).put("name", it) }))
-        .put("original", original).put("image_url", imageUrl).put("created", created).put("difficulty", "").put("last_cooked", cooked)
+        .put("original", original).put("image_url", imageUrl).put("created", created).put("difficulty", "")
+        .put("cook_history", JSONArray(history.map {
+            JSONObject().put("time", it.time).put("auto", it.auto).put("note", it.note).put("photos", JSONArray(it.photos))
+        }))
+
+    /** Last time cooked (epoch ms), 0 if never. */
+    val cooked get() = history.maxOfOrNull { it.time } ?: 0L
 
     companion object {
         val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
@@ -75,11 +81,19 @@ data class Recipe(
             photos = j.optJSONArray("photos")?.let { a ->
                 (0 until a.length()).mapNotNull { a.optJSONObject(it)?.str("filename")?.takeIf { n -> SAFE_FILE.matches(n) } }
             }.orEmpty(),
-            original = j.str("original"), imageUrl = j.str("image_url"), cooked = j.optLong("last_cooked"),
+            original = j.str("original"), imageUrl = j.str("image_url"),
+            history = j.optJSONArray("cook_history")?.let { a ->
+                (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { o ->
+                    Cooking(o.optLong("time"), o.optBoolean("auto"), o.str("note"), strings(o.opt("photos")).filter { SAFE_FILE.matches(it) })
+                }.sortedByDescending { it.time }
+            }.orEmpty(),
             created = j.str("created").ifEmpty { LocalDateTime.now().format(STAMP) },
         )
     }
 }
+
+/** One time a recipe was cooked. [auto] = logged because it was open a while; false = you said you cooked it. */
+data class Cooking(val time: Long, val auto: Boolean, val note: String = "", val photos: List<String> = emptyList())
 
 fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k)
 
