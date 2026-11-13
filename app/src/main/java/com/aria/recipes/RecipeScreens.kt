@@ -5,7 +5,24 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -199,65 +216,109 @@ private fun RecipeDetail(r: Recipe) {
         onDispose { view.keepScreenOn = false }
     }
     var tab by rememberSaveable(r.id) { mutableIntStateOf(0) }
+    var bigPhoto by rememberSaveable(r.id) { mutableStateOf(false) }
     val scale = Cook.scale[r.id] ?: 1.0
     val crossed = Cook.crossed[r.id].orEmpty()
     val toggle = { k: String -> Cook.crossed[r.id] = if (k in crossed) crossed - k else crossed + k }
-    Column(Modifier.fillMaxSize().background(C.bg).statusBarsPadding()) {
+    // Pulling down while already at the top shows the photo large.
+    val pull = remember(r.photo) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (available.y > 12f && source == NestedScrollSource.UserInput && r.photo.isNotEmpty()) bigPhoto = true
+                return Offset.Zero
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().nestedScroll(pull)) {
         NavBar({ Nav.recipe = null }, "Recipes") {
             if (crossed.isNotEmpty()) TextAction("Reset") { Cook.crossed.remove(r.id) }
             TextAction("Edit") { Nav.draft = r }
         }
-        LazyColumn(contentPadding = PaddingValues(bottom = 40.dp)) {
+        LazyColumn(
+            // Swipe left/right anywhere on the page to switch tabs.
+            Modifier.pointerInput(r.id) {
+                var dx = 0f
+                val threshold = 60.dp.toPx()
+                detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
+                    if (dx < -threshold) tab = minOf(tab + 1, 2) else if (dx > threshold) tab = maxOf(tab - 1, 0)
+                }) { _, d -> dx += d }
+            },
+            contentPadding = PaddingValues(bottom = 40.dp),
+        ) {
             if (r.photo.isNotEmpty()) item("photo") {
                 val f = Store.file(r, r.photo)
-                Thumb(f, Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(230.dp).clip(RoundedCornerShape(16.dp)).clickable { Nav.photo = f }, size = 1080)
+                AnimatedVisibility(bigPhoto, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    Thumb(f, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().height(260.dp)
+                        .clip(RoundedCornerShape(16.dp)).clickable { Nav.photo = f }, size = 1080)
+                }
             }
-            item("head") { Header(r, scale) }
+            item("head") { Header(r, scale, bigPhoto) { bigPhoto = !bigPhoto } }
             stickyHeader("tabs") {
-                Box(Modifier.fillMaxWidth().background(C.bg).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Box(Modifier.fillMaxWidth().background(C.bg).padding(horizontal = 16.dp, vertical = 6.dp)) {
                     Segmented(listOf("Ingredients", "Directions", "Notes"), tab) { tab = it }
                 }
             }
             item("body") {
-                when (tab) {
-                    0 -> Ingredients(r, scale, crossed, toggle)
-                    1 -> Directions(r, crossed, toggle)
-                    else -> Notes(r)
+                AnimatedContent(
+                    tab,
+                    transitionSpec = {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(tween(250)) { it * dir } + fadeIn(tween(200))) togetherWith
+                            (slideOutHorizontally(tween(250)) { -it * dir } + fadeOut(tween(150))) using SizeTransform(clip = false)
+                    },
+                    label = "tab",
+                ) { t ->
+                    when (t) {
+                        0 -> Ingredients(r, scale, crossed, toggle)
+                        1 -> Directions(r, crossed, toggle)
+                        else -> Notes(r)
+                    }
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Compact: small photo beside the title, one line of times. Tap the photo to show it large. */
 @Composable
-private fun Header(r: Recipe, scale: Double) = Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp)) {
-    Text(r.name, fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 33.sp)
-    Spacer(Modifier.height(8.dp))
-    Stars(r.rating, 24.dp) { Store.save(r.copy(rating = it)) }
-    val source = r.source.ifBlank { host(r.sourceUrl) }
-    if (source.isNotBlank()) Text(
-        source, color = if (r.sourceUrl.isNotBlank()) C.tint else C.secondary, fontSize = 15.sp,
-        modifier = Modifier.padding(top = 8.dp).clickable(enabled = r.sourceUrl.isNotBlank()) { Nav.open(r.sourceUrl) },
-    )
-    if (r.description.isNotBlank()) Text(r.description, fontSize = 15.sp, color = C.secondary, lineHeight = 20.sp, modifier = Modifier.padding(top = 8.dp))
-    val serves = scaleLine(r.servings, scale).let { if (scale != 1.0 && it == r.servings && it.isNotBlank()) "$it ×${fmtNum(scale)}" else it }
-    val meta = listOf("Prep" to r.prepTime, "Cook" to r.cookTime, "Total" to r.totalTime, "Serves" to serves).filter { it.second.isNotBlank() }
-    if (meta.isNotEmpty()) FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        meta.forEach { (k, v) ->
-            Column {
-                Text(k.uppercase(), fontSize = 11.sp, color = C.secondary, letterSpacing = 0.4.sp)
-                Text(v, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (k == "Serves" && scale != 1.0) C.tint else C.label)
+private fun Header(r: Recipe, scale: Double, bigPhoto: Boolean, onPhoto: () -> Unit) = Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 2.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (r.photo.isNotEmpty() && !bigPhoto) {
+            Thumb(Store.file(r, r.photo), Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onPhoto), size = 300)
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(r.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Stars(r.rating, 18.dp) { Store.save(r.copy(rating = it)) }
+                val source = r.source.ifBlank { host(r.sourceUrl) }
+                if (source.isNotBlank()) Text(
+                    source, color = if (r.sourceUrl.isNotBlank()) C.tint else C.secondary, fontSize = 14.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 12.dp).clickable(enabled = r.sourceUrl.isNotBlank()) { Nav.open(r.sourceUrl) },
+                )
             }
         }
     }
+    val serves = scaleLine(r.servings, scale).let { if (scale != 1.0 && it == r.servings && it.isNotBlank()) "$it ×${fmtNum(scale)}" else it }
+    val meta = listOf("Prep" to r.prepTime, "Cook" to r.cookTime, "Total" to r.totalTime, "Serves" to serves).filter { it.second.isNotBlank() }
+    if (meta.isNotEmpty()) Text(
+        buildAnnotatedString {
+            meta.forEachIndexed { i, (k, v) ->
+                if (i > 0) append("   ·   ")
+                append("$k ")
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = if (k == "Serves" && scale != 1.0) C.tint else C.label)) { append(v) }
+            }
+        },
+        fontSize = 13.sp, color = C.secondary, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp),
+    )
 }
 
 private val SCALES = listOf(0.5, 1.0, 1.5, 2.0, 3.0, 4.0)
 
 @Composable
 private fun Ingredients(r: Recipe, scale: Double, crossed: Set<String>, toggle: (String) -> Unit) = Column(Modifier.padding(horizontal = 16.dp)) {
-    Row(Modifier.padding(start = 4.dp, top = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(start = 4.dp, top = 2.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Scale", fontSize = 15.sp, color = C.secondary, modifier = Modifier.width(52.dp))
         Segmented(listOf("½", "1", "1½", "2", "3", "4"), SCALES.indexOf(scale)) { Cook.scale[r.id] = SCALES[it] }
     }
@@ -341,6 +402,10 @@ private fun withTimers(s: String, label: String, ctx: Context) = buildAnnotatedS
 
 @Composable
 private fun Notes(r: Recipe) = Column(Modifier.padding(horizontal = 16.dp)) {
+    if (r.description.isNotBlank()) {
+        SectionHeader("About")
+        Group { Text(r.description, fontSize = 17.sp, lineHeight = 23.sp, modifier = Modifier.padding(16.dp)) }
+    }
     if (r.notes.isNotBlank()) {
         SectionHeader("Notes")
         Group { SelectionContainer { Text(r.notes, fontSize = 17.sp, lineHeight = 23.sp, modifier = Modifier.padding(16.dp)) } }
