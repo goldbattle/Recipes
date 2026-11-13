@@ -1,0 +1,103 @@
+package com.aria.recipes
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class RecipeTest {
+    @Test fun scaling() {
+        assertEquals("3 tablespoons (45ml) Chinese dark soy sauce", scaleLine("2 tablespoons (30ml) Chinese dark soy sauce", 1.5))
+        assertEquals("3 cups bread flour", scaleLine("1 1/2 cups bread flour", 2.0))
+        assertEquals("1 1/8 teaspoon yeast", scaleLine("3/4 teaspoon yeast", 1.5))
+        assertEquals("4 (14-ounce) cans tomatoes", scaleLine("2 (14-ounce) cans tomatoes", 2.0))
+        assertEquals("1 cup sugar", scaleLine("½ cup sugar", 2.0))
+        assertEquals("6 to 9 servings", scaleLine("4 to 6 servings", 1.5))
+        assertEquals("1/8 teaspoon (0.5g) baking soda", scaleLine("1/4 teaspoon (1g) baking soda", 0.5))
+        assertEquals("1 2-inch piece ginger", scaleLine("1 2-inch piece ginger", 1.0))
+        assertEquals("2-inch piece ginger", scaleLine("2-inch piece ginger", 2.0))
+        assertEquals("salt to taste", scaleLine("salt to taste", 3.0))
+        assertEquals("For the Marinade:", scaleLine("For the Marinade:", 2.0))
+        assertEquals("750 g flour", scaleLine("500 g flour", 1.5))
+        assertEquals("2.25 g salt", scaleLine("1.5 g salt", 1.5))
+        assertEquals(1, qtyEnd("2 eggs"))
+        assertTrue(isHeader("For the Marinade:"))
+    }
+
+    @Test fun timersAndDurations() {
+        assertEquals(listOf(240, 3600, 3600), timers("cook about 4 minutes, then 1 to 2 hours, or an hour").map { it.second })
+        assertEquals("1 hr 20 mins", isoDuration("PT1H20M"))
+        assertEquals("1 hr 30 mins", isoDuration("PT90M"))
+        assertEquals("45 mins", isoDuration("PT45M"))
+        assertEquals("20 minutes", isoDuration("20 minutes"))
+    }
+
+    @Test fun textMessage() {
+        val r = parseText(
+            """
+            Grandma's Snickerdoodles
+            Makes 3 dozen
+            1 cup butter
+            1 1/2 cups sugar
+            2 eggs
+            2 3/4 cups flour
+            - pinch of salt
+            Cream butter and sugar, then beat in
+            the eggs.
+            Mix in the flour and salt. Roll into balls.
+            Bake at 400 for 8 to 10 minutes.
+            """.trimIndent(),
+        )
+        assertEquals("Grandma's Snickerdoodles", r.name)
+        assertEquals("3 dozen", r.servings)
+        assertEquals(5, r.ingredients.lines().size)
+        assertEquals("pinch of salt", r.ingredients.lines().last())
+        assertEquals(3, steps(r.directions).size)
+        assertEquals("Cream butter and sugar, then beat in the eggs.", steps(r.directions)[0])
+    }
+
+    @Test fun headedText() {
+        val r = parseText("Pancakes\nIngredients:\n2 cups flour\n2 eggs\nDirections\n1. Mix.\n2. Fry until golden.\nNotes\nUse buttermilk.")
+        assertEquals("Pancakes", r.name)
+        assertEquals("2 cups flour\n2 eggs", r.ingredients)
+        assertEquals(listOf("Mix.", "Fry until golden."), steps(r.directions))
+        assertEquals("Use buttermilk.", r.notes)
+    }
+
+    @Test fun jsonLd() {
+        val html = """
+            <meta property="og:image" content="https://x.com/og.jpg">
+            <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage"},
+            {"@type":["Recipe"],"name":"Mom&#8217;s Stew &amp; Rice","image":{"@type":"ImageObject","url":"/img/stew.jpg"},
+             "recipeYield":["4","4 servings"],"prepTime":"PT15M","totalTime":"PT1H",
+             "recipeIngredient":["2 carrots","1 &frac12; cups broth"],
+             "recipeInstructions":[{"@type":"HowToSection","name":"Stew","itemListElement":[{"@type":"HowToStep","text":"Chop.<br>Simmer 30 minutes."}]}],
+             "nutrition":{"@type":"NutritionInformation","calories":"286 kcal","saturatedFatContent":"1 g"}}]}</script>
+        """
+        val r = recipeFromLd(ldJsonBlocks(html), "https://www.site.com/stew/", ogImage(html))!!
+        assertEquals("Mom’s Stew & Rice", r.name)
+        assertEquals("2 carrots\n1 ½ cups broth", r.ingredients)
+        assertEquals("Stew:\n\nChop.\n\nSimmer 30 minutes.", r.directions)
+        assertEquals("4 servings", r.servings)
+        assertEquals("15 mins", r.prepTime)
+        assertEquals("https://www.site.com/img/stew.jpg", r.imageUrl)
+        assertEquals("site.com", r.source)
+        assertEquals("Calories: 286 kcal\nSaturated fat: 1 g", r.nutrition)
+        assertTrue(sameUrl("http://site.com/stew", r.sourceUrl))
+    }
+
+    @Test fun paprikaExport() {
+        val f = File("../.aria_uploads").listFiles()?.firstOrNull { it.name.endsWith(".paprikarecipes") } ?: return
+        val all = mutableListOf<Recipe>()
+        var photos = 0
+        f.inputStream().use { readPaprika(it) { j -> all += Recipe.fromJson(j); if (j.str("photo_data").isNotEmpty()) photos++ } }
+        assertEquals(171, all.size)
+        assertTrue(photos >= 168)
+        val tso = all.first { it.name == "The Best General Tso's Chicken" }
+        assertEquals("Main Dishes", tso.categories.single())
+        assertEquals(5, tso.rating)
+        assertTrue(all.all { it.name.isNotBlank() && it.id.isNotBlank() })
+        // Round trip through our own format
+        assertEquals(tso, Recipe.fromJson(tso.toJson()))
+    }
+}

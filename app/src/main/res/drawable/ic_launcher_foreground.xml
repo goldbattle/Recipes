@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Recipe card on the adaptive-icon 108dp canvas, inside the 66dp safe circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M36,30 H72 A4,4 0 0,1 76,34 V74 A4,4 0 0,1 72,78 H36 A4,4 0 0,1 32,74 V34 A4,4 0 0,1 36,30 Z" />
+    <path android:fillColor="#FF9500" android:pathData="M39,37 H69 V42 H39 Z" />
+    <path android:strokeColor="#C7C7CC" android:strokeWidth="2.4" android:strokeLineCap="round"
+        android:pathData="M40,50 H68 M40,57 H68 M40,64 H60" />
+    <path android:strokeColor="#8E8E93" android:strokeWidth="2.4" android:strokeLineCap="round" android:pathData="M40,71 H52" />
+</vector>

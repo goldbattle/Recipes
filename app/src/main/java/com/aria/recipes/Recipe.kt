@@ -1,0 +1,366 @@
+package com.aria.recipes
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.InputStream
+import java.net.URI
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// Pure Kotlin (no Android), so all of it runs in plain JVM unit tests.
+
+/**
+ * One recipe, stored as recipe.json in its own folder alongside its photos.
+ */
+data class Recipe(
+    val id: String = UUID.randomUUID().toString().uppercase(),
+    val name: String = "",
+    val description: String = "",
+    val ingredients: String = "",
+    val directions: String = "",
+    val notes: String = "",
+    val nutrition: String = "",
+    val servings: String = "",
+    val prepTime: String = "",
+    val cookTime: String = "",
+    val totalTime: String = "",
+    val source: String = "",
+    val sourceUrl: String = "",
+    val categories: List<String> = emptyList(),
+    val rating: Int = 0,
+    /** File name of the main photo inside the recipe's folder, "" for none. */
+    val photo: String = "",
+    /** Originals kept exactly as received (a photographed recipe card, a screenshot). */
+    val photos: List<String> = emptyList(),
+    /** Text exactly as it was shared or read off the photos, so nothing is lost to a bad parse. */
+    val original: String = "",
+    val imageUrl: String = "",
+    val created: String = LocalDateTime.now().format(STAMP),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("uid", id).put("name", name).put("description", description)
+        .put("ingredients", ingredients).put("directions", directions).put("notes", notes)
+        .put("nutritional_info", nutrition).put("servings", servings)
+        .put("prep_time", prepTime).put("cook_time", cookTime).put("total_time", totalTime)
+        .put("source", source).put("source_url", sourceUrl).put("categories", JSONArray(categories))
+        .put("rating", rating).put("photo", photo)
+        .put("photos", JSONArray(photos.map { JSONObject().put("filename", it).put("name", it) }))
+        .put("original", original).put("image_url", imageUrl).put("created", created).put("difficulty", "")
+
+    companion object {
+        val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        private val SAFE_ID = Regex("[A-Za-z0-9-]{1,64}")
+        private val SAFE_FILE = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
+
+        /** Ids and file names come from imported files, so anything that could escape the recipe folder is dropped. */
+        fun fromJson(j: JSONObject) = Recipe(
+            id = j.str("uid").takeIf { SAFE_ID.matches(it) } ?: UUID.randomUUID().toString().uppercase(),
+            name = j.str("name"), description = j.str("description"),
+            ingredients = j.str("ingredients"), directions = j.str("directions"), notes = j.str("notes"),
+            nutrition = j.str("nutritional_info"), servings = j.str("servings"),
+            prepTime = j.str("prep_time"), cookTime = j.str("cook_time"), totalTime = j.str("total_time"),
+            source = j.str("source"), sourceUrl = j.str("source_url"),
+            categories = strings(j.opt("categories")).filter { it.isNotBlank() },
+            rating = j.optInt("rating").coerceIn(0, 5),
+            photo = j.str("photo").takeIf { SAFE_FILE.matches(it) }.orEmpty(),
+            photos = j.optJSONArray("photos")?.let { a ->
+                (0 until a.length()).mapNotNull { a.optJSONObject(it)?.str("filename")?.takeIf { n -> SAFE_FILE.matches(n) } }
+            }.orEmpty(),
+            original = j.str("original"), imageUrl = j.str("image_url"),
+            created = j.str("created").ifEmpty { LocalDateTime.now().format(STAMP) },
+        )
+    }
+}
+
+fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k)
+
+private fun strings(v: Any?): List<String> = when (v) {
+    is JSONArray -> (0 until v.length()).flatMap { strings(v.opt(it)) }
+    is String -> listOf(v)
+    is Number -> listOf(v.toString())
+    else -> emptyList()
+}
+
+/** Reads a Paprika .paprikarecipes export: a zip of gzipped JSON recipes, photos inlined as base64. */
+fun readPaprika(input: InputStream, each: (JSONObject) -> Unit) = ZipInputStream(input).let { zip ->
+    generateSequence { zip.nextEntry }.filter { !it.isDirectory }.forEach {
+        each(JSONObject(GZIPInputStream(zip).bufferedReader().readText())) // not closed: that would close the zip
+    }
+}
+
+// ---------- Quantities and scaling ----------
+
+private val FRACTIONS = mapOf(
+    '½' to 1.0 / 2, '⅓' to 1.0 / 3, '⅔' to 2.0 / 3, '¼' to 1.0 / 4, '¾' to 3.0 / 4, '⅛' to 1.0 / 8,
+    '⅜' to 3.0 / 8, '⅝' to 5.0 / 8, '⅞' to 7.0 / 8, '⅙' to 1.0 / 6, '⅚' to 5.0 / 6, '⅕' to 1.0 / 5,
+)
+private const val UF = "½⅓⅔¼¾⅛⅜⅝⅞⅙⅚⅕"
+private const val NUM = """(?:\d+\s+\d+/\d+|\d+/\d+|\d+\s*[$UF]|[$UF]|\d+(?:\.\d+)?)"""
+private const val AMOUNT = """$NUM(?:\s*(?:-|–|to)\s*$NUM)?(?![\d/-])"""
+private val NUM_RE = Regex(NUM)
+/** Leading amount, after an optional bullet: "1 1/2", "½", "2-3", "4 to 6". "2-inch" and "1/2-inch" are sizes, not amounts. */
+private val QTY = Regex("""^(\s*(?:[-•*▢]\s*)?)($AMOUNT)""")
+private val PAREN_QTY = Regex("""\(($AMOUNT)""")
+private val METRIC = Regex("""^\s*(?:g|kg|mg|ml|mL|cl|dl|l|L|grams?|kilograms?|millilit(?:er|re)s?|lit(?:er|re)s?)\b""")
+
+fun parseNum(s: String): Double {
+    val t = s.trim()
+    FRACTIONS[t.last()]?.let { return (t.dropLast(1).trim().toIntOrNull() ?: 0) + it }
+    return t.split(Regex("\\s+")).sumOf { p ->
+        if ('/' in p) p.substringBefore('/').toDouble() / p.substringAfter('/').toDouble() else p.toDouble()
+    }
+}
+
+/** Kitchen-friendly: 1.5 -> "1 1/2", 0.33 -> "1/3"; decimals for metric amounts, whole numbers from 20 up. */
+fun fmtNum(x: Double, decimal: Boolean = false): String {
+    if (decimal) return "%.2f".format(Locale.US, x).trimEnd('0').trimEnd('.')
+    if (x >= 20) return x.roundToInt().toString()
+    val whole = x.toInt()
+    val (n, d) = listOf(0 to 1, 1 to 8, 1 to 4, 1 to 3, 3 to 8, 1 to 2, 5 to 8, 2 to 3, 3 to 4, 7 to 8, 1 to 1)
+        .minBy { abs(x - whole - it.first.toDouble() / it.second) }
+    if (abs(x - whole - n.toDouble() / d) > 0.03) return fmtNum(x, true)
+    val w = whole + if (n == d) 1 else 0
+    return when {
+        n == 0 || n == d -> "$w"
+        w == 0 -> "$n/$d"
+        else -> "$w $n/$d"
+    }
+}
+
+private fun scaleAmount(q: String, f: Double, decimal: Boolean) = NUM_RE.replace(q) { m ->
+    val v = parseNum(m.value) * f
+    if (v.isFinite() && v > 0) fmtNum(v, decimal || '.' in m.value) else m.value
+}
+
+/**
+ * Scales the leading amount and metric/unit amounts in parentheses: "2 tablespoons (30ml)" x1.5 ->
+ * "3 tablespoons (45ml)". A parenthesis right after the count is a package size and stays: "2 (14-ounce) cans".
+ */
+fun scaleLine(line: String, f: Double): String {
+    if (f == 1.0) return line
+    val lead = QTY.find(line)
+    val end = lead?.range?.last?.plus(1) ?: 0
+    val tail = line.substring(end)
+    val head = lead?.let { it.groupValues[1] + scaleAmount(it.groupValues[2], f, METRIC.containsMatchIn(tail)) }.orEmpty()
+    return head + PAREN_QTY.replace(tail) { m ->
+        if (lead != null && tail.substring(0, m.range.first).isBlank()) m.value
+        else "(" + scaleAmount(m.groupValues[1], f, METRIC.containsMatchIn(tail.substring(m.range.last + 1)))
+    }
+}
+
+/** Where the leading amount ends, so it can be drawn bold. */
+fun qtyEnd(line: String) = QTY.find(line)?.range?.last?.plus(1) ?: 0
+
+/** "For the sauce:" style group headings inside an ingredient or direction list. */
+fun isHeader(line: String) = line.trimEnd().endsWith(":") && line.length < 60 && qtyEnd(line) == 0
+
+/** Directions as steps: blank-line separated paragraphs, or one per line when there are no blank lines. */
+fun steps(directions: String): List<String> {
+    val paras = directions.split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+    return if (paras.size == 1) paras[0].lines().map { it.trim() }.filter { it.isNotEmpty() } else paras
+}
+
+// ---------- Timers in directions ----------
+
+private val WORDS = linkedMapOf(
+    "forty-five" to 45, "fifteen" to 15, "twenty" to 20, "thirty" to 30, "forty" to 40, "sixty" to 60, "one" to 1,
+    "two" to 2, "three" to 3, "four" to 4, "five" to 5, "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10,
+    "an" to 1, "a" to 1,
+)
+private val DURATION = Regex(
+    """\b(\d+(?:\.\d+)?|${WORDS.keys.joinToString("|")})(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Every "4 minutes" / "1 to 2 hours" / "an hour" in [text], with its length in seconds (the low end of a range). */
+fun timers(text: String): List<Pair<IntRange, Int>> = DURATION.findAll(text).mapNotNull { m ->
+    val n = m.groupValues[1].lowercase().let { WORDS[it]?.toDouble() ?: it.toDoubleOrNull() } ?: return@mapNotNull null
+    val unit = m.groupValues[2].lowercase()
+    m.range to (n * if (unit.startsWith("h")) 3600 else if (unit.startsWith("m")) 60 else 1).roundToInt()
+}.filter { it.second > 0 }.toList()
+
+// ---------- Plain text (a text message, OCR of a recipe card) ----------
+
+private val ING_HDR = Regex("""(?i)^(ingredients?|you(?:'|’)?ll need|what you(?:'|’)?ll need|you need)\s*:?$""")
+private val DIR_HDR = Regex("""(?i)^(directions?|instructions?|method|steps|preparation|how to make(?: it)?)\s*:?$""")
+private val NOTE_HDR = Regex("""(?i)^(notes?|tips?)\s*:?$""")
+private val SERVES = Regex("""(?i)^(?:serves|servings|yield|yields|makes)\b\s*:?\s*(.+)$""")
+private val STEP_NUM = Regex("""(?i)^\s*(?:\d+[.)]\s|step\s*\d)""")
+private val STEP_PREFIX = Regex("""(?i)^\s*(?:[-•*▢◦·]|\d+[.)]|step\s*\d+[:.]?)\s*""")
+private val BULLET = Regex("""^\s*[-•*▢◦·]\s*""")
+
+fun looksLikeIngredient(l: String): Boolean {
+    if (l.isBlank() || l.length > 80 || STEP_NUM.containsMatchIn(l)) return false
+    if (QTY.containsMatchIn(l)) return true
+    return l.length <= 50 && (BULLET.containsMatchIn(l) || l.contains("to taste", ignoreCase = true))
+}
+
+/**
+ * Splits free text into a recipe. Uses "Ingredients"/"Directions" headings when present; otherwise lines that
+ * start with an amount are ingredients and the rest are steps. The first short line that isn't an ingredient is the name.
+ */
+fun parseText(text: String): Recipe {
+    val lines = text.lines().map { it.trim() }
+    val headed = lines.any { ING_HDR.matches(it) } || lines.any { DIR_HDR.matches(it) }
+    var name = ""
+    var servings = ""
+    val ing = mutableListOf<String>()
+    val dir = mutableListOf<String>()
+    val notes = mutableListOf<String>()
+    val intro = mutableListOf<String>()
+    var section = 0
+    for (l in lines) {
+        if (ING_HDR.matches(l)) { section = 1; continue }
+        if (DIR_HDR.matches(l)) { section = 2; continue }
+        if (NOTE_HDR.matches(l)) { section = 3; continue }
+        val serves = SERVES.matchEntire(l)
+        if (serves != null && servings.isEmpty()) { servings = serves.groupValues[1]; continue }
+        if (name.isEmpty() && section == 0 && l.isNotEmpty() && l.length <= 80 && !looksLikeIngredient(l)) { name = l; continue }
+        when {
+            section == 1 -> ing += l
+            section == 2 -> dir += l
+            section == 3 -> notes += l
+            headed -> intro += l
+            l.isNotEmpty() && looksLikeIngredient(l) -> ing += l
+            else -> dir += l
+        }
+    }
+    return Recipe(
+        name = name.trimEnd(':'),
+        description = intro.filter { it.isNotEmpty() }.joinToString(" "),
+        ingredients = ing.filter { it.isNotEmpty() }.joinToString("\n") { it.replace(BULLET, "") },
+        directions = paragraphs(dir),
+        notes = paragraphs(notes),
+        servings = servings,
+    )
+}
+
+/** Joins wrapped lines back into steps: a new step starts after a blank line, a numbered/bulleted line, or a full stop. */
+private fun paragraphs(lines: List<String>): String {
+    val out = mutableListOf<String>()
+    var cur = ""
+    for (l in lines) {
+        val s = l.replace(STEP_PREFIX, "")
+        when {
+            l.isBlank() -> { if (cur.isNotEmpty()) out += cur; cur = "" }
+            cur.isEmpty() -> cur = s
+            STEP_PREFIX.containsMatchIn(l) || cur.last() in ".!?:)" -> { out += cur; cur = s }
+            else -> cur += " $s"
+        }
+    }
+    if (cur.isNotEmpty()) out += cur
+    return out.joinToString("\n\n")
+}
+
+// ---------- Web pages (schema.org Recipe in JSON-LD) ----------
+
+private val LD_JSON = Regex("""<script[^>]*application/ld\+json[^>]*>(.*?)</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+private val OG_IMAGE = listOf(
+    Regex("""<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)""", RegexOption.IGNORE_CASE),
+    Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']""", RegexOption.IGNORE_CASE),
+)
+
+fun ldJsonBlocks(html: String) = LD_JSON.findAll(html).map { it.groupValues[1] }.toList()
+fun ogImage(html: String) = OG_IMAGE.firstNotNullOfOrNull { it.find(html)?.groupValues?.get(1) }.orEmpty()
+
+/** Finds a schema.org Recipe among a page's JSON-LD blocks; null when the page has none worth saving. */
+fun recipeFromLd(blocks: List<String>, url: String, fallbackImage: String = ""): Recipe? {
+    val r = blocks.firstNotNullOfOrNull { runCatching { findRecipe(JSONTokener(it.trim()).nextValue()) }.getOrNull() } ?: return null
+    val ingredients = strings(r.opt("recipeIngredient") ?: r.opt("ingredients")).map(::cleanHtml).filter { it.isNotBlank() }
+    val steps = howTo(r.opt("recipeInstructions"))
+    if (ingredients.isEmpty() && steps.isEmpty()) return null
+    val image = image(r.opt("image")).ifBlank { fallbackImage }
+    return Recipe(
+        name = cleanHtml(r.str("name")),
+        description = cleanHtml(r.str("description")),
+        ingredients = ingredients.joinToString("\n"),
+        directions = steps.joinToString("\n\n"),
+        servings = cleanHtml(strings(r.opt("recipeYield")).maxByOrNull { it.length }.orEmpty()),
+        prepTime = isoDuration(r.str("prepTime")),
+        cookTime = isoDuration(r.str("cookTime")),
+        totalTime = isoDuration(r.str("totalTime")),
+        nutrition = r.optJSONObject("nutrition")?.let { n ->
+            n.keys().asSequence().filter { !it.startsWith("@") && n.str(it).isNotBlank() }.joinToString("\n") { k ->
+                Regex("([a-z])([A-Z])").replace(k.removeSuffix("Content"), "$1 $2").lowercase()
+                    .replaceFirstChar { it.uppercase() } + ": " + n.str(k)
+            }
+        }.orEmpty(),
+        source = host(url),
+        sourceUrl = url,
+        imageUrl = if (image.isBlank()) "" else runCatching { URI(url).resolve(image.trim()).toString() }.getOrDefault(image),
+    )
+}
+
+private fun findRecipe(v: Any?): JSONObject? = when (v) {
+    is JSONArray -> (0 until v.length()).firstNotNullOfOrNull { findRecipe(v.opt(it)) }
+    is JSONObject -> v.takeIf { t -> t.opt("@type").let { it == "Recipe" || strings(it).contains("Recipe") } }
+        ?: findRecipe(v.opt("@graph")) ?: findRecipe(v.opt("mainEntity"))
+    else -> null
+}
+
+private fun howTo(v: Any?): List<String> = when (v) {
+    is String -> cleanHtml(v).lines().filter { it.isNotBlank() }
+    is JSONArray -> (0 until v.length()).flatMap { howTo(v.opt(it)) }
+    is JSONObject -> if (v.has("itemListElement")) {
+        listOfNotNull(cleanHtml(v.str("name")).takeIf { it.isNotBlank() }?.let { it.trimEnd(':') + ":" }) + howTo(v.opt("itemListElement"))
+    } else howTo(v.opt("text") ?: v.opt("name"))
+    else -> emptyList()
+}
+
+private fun image(v: Any?): String = when (v) {
+    is String -> v
+    is JSONArray -> if (v.length() > 0) image(v.opt(0)) else ""
+    is JSONObject -> image(v.opt("url") ?: v.opt("contentUrl"))
+    else -> ""
+}
+
+/** "PT1H20M" -> "1 hr 20 mins". Anything else is returned as written. */
+fun isoDuration(s: String): String {
+    val m = Regex("""P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:[\d.]+S)?)?""").matchEntire(s.trim()) ?: return s.trim()
+    val mins = (m.groupValues[1].toIntOrNull() ?: 0) * 1440 + (m.groupValues[2].toIntOrNull() ?: 0) * 60 + (m.groupValues[3].toIntOrNull() ?: 0)
+    val h = mins / 60
+    val mm = mins % 60
+    return listOfNotNull(
+        if (h > 0) "$h hr" + if (h > 1) "s" else "" else null,
+        if (mm > 0) "$mm min" + if (mm > 1) "s" else "" else null,
+    ).joinToString(" ")
+}
+
+private val ENTITIES = mapOf(
+    "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to " ", "deg" to "°",
+    "frac12" to "½", "frac14" to "¼", "frac34" to "¾", "ndash" to "–", "mdash" to "—", "rsquo" to "’",
+    "lsquo" to "‘", "ldquo" to "“", "rdquo" to "”", "hellip" to "…", "eacute" to "é", "times" to "×",
+)
+private val ENTITY = Regex("""&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+\d*);""")
+
+/** Tags out, entities decoded (twice, for sites that double-encode), whitespace tidied. */
+fun cleanHtml(s: String): String {
+    var t = s.replace(Regex("(?i)<br\\s*/?>|</p>|</li>"), "\n").replace(Regex("<[^>]+>"), "")
+    repeat(2) {
+        t = ENTITY.replace(t) { m ->
+            val e = m.groupValues[1]
+            val code = when {
+                e.startsWith("#x", true) -> e.drop(2).toIntOrNull(16)
+                e.startsWith("#") -> e.drop(1).toIntOrNull()
+                else -> null
+            }
+            code?.let { runCatching { String(Character.toChars(it)) }.getOrNull() } ?: ENTITIES[e] ?: m.value
+        }
+    }
+    return t.replace(Regex("[ \\t\\u00A0]+"), " ").lines().joinToString("\n") { it.trim() }.trim()
+}
+
+fun host(url: String) = runCatching { URI(url.trim()).host.removePrefix("www.") }.getOrNull().orEmpty()
+
+/** Same page, ignoring http/https, www, trailing slash and #fragment. */
+fun sameUrl(a: String, b: String): Boolean {
+    fun norm(u: String) = u.trim().substringBefore('#').removeSuffix("/").replaceFirst("http://", "https://").replaceFirst("://www.", "://")
+    return a.isNotBlank() && norm(a) == norm(b)
+}
