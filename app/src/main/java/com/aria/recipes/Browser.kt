@@ -72,10 +72,14 @@ object Web {
 private const val DETECT_JS = """(function(){
   var ld=[].map.call(document.querySelectorAll('script[type="application/ld+json"]'),function(s){return s.textContent});
   var q=function(sel){return [].map.call(document.querySelectorAll(sel),function(e){return (e.innerText||e.content||'').trim()}).filter(Boolean)};
-  var ing=q('[itemprop=recipeIngredient],[itemprop=ingredients]');
-  if(ing.length){var img=document.querySelector('[itemprop=image]');
-    ld.push(JSON.stringify({'@type':'Recipe',name:q('[itemprop=name]')[0]||document.title,recipeIngredient:ing,
-      recipeInstructions:q('[itemprop=recipeInstructions]'),image:img?(img.src||img.content||''):''}));}
+  var add=function(name,ing,dir,img,yld){ing=q(ing);if(!ing.length)return;img=document.querySelector(img);
+    ld.push(JSON.stringify({'@type':'Recipe',name:q(name)[0]||document.title,recipeIngredient:ing,recipeInstructions:q(dir),
+      recipeYield:q(yld)[0]||'',image:img?(img.src||img.content||''):''}));};
+  add('[itemprop=name]','[itemprop=recipeIngredient],[itemprop=ingredients]','[itemprop=recipeInstructions]','[itemprop=image]','[itemprop=recipeYield]');
+  // Print pages of the common recipe plugins carry no JSON-LD: WP Recipe Maker, Tasty Recipes, Mediavine Create.
+  add('.wprm-recipe-name','.wprm-recipe-ingredient','.wprm-recipe-instruction-text','.wprm-recipe-image img','.wprm-recipe-servings-container');
+  add('.tasty-recipes-title,.tasty-recipes h2','.tasty-recipes-ingredients li','.tasty-recipes-instructions li','.tasty-recipes-image img','.tasty-recipes-yield');
+  add('.mv-create-title','.mv-create-ingredients li','.mv-create-instructions li','.mv-create-image img','.mv-create-yield');
   var og=document.querySelector('meta[property="og:image"]');
   return JSON.stringify({ld:ld,image:og?og.content:''});
 })()"""
