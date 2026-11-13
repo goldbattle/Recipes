@@ -66,6 +66,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         context = this
+        Prefs.init(this)
         Store.init(this)
     }
 
@@ -75,6 +76,19 @@ class App : Application() {
         lateinit var context: Context
             private set
     }
+}
+
+object Prefs {
+    private lateinit var sp: android.content.SharedPreferences
+    var blockAds by mutableStateOf(true)
+        private set
+
+    fun init(ctx: Context) {
+        sp = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+        blockAds = sp.getBoolean("blockAds", true)
+    }
+
+    fun setBlockAds(on: Boolean) { blockAds = on; sp.edit().putBoolean("blockAds", on).apply() }
 }
 
 enum class Tab { Recipes, Browser, Settings }
@@ -289,6 +303,17 @@ private fun SettingsScreen() {
                 "Import reads a .paprikarecipes export (Paprika › Settings › Export Recipes); importing again updates, never duplicates. " +
                     "Export writes the same format with every photo and original included, so it's a complete backup.",
             )
+            SectionHeader("Browser")
+            Group {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Block Ads", fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.Switch(
+                        Prefs.blockAds, Prefs::setBlockAds,
+                        colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = C.tint),
+                    )
+                }
+            }
+            Footnote("Blocks the ad networks recipe sites use. Turn off if a page doesn't load right; reload the page after switching.")
             SectionHeader("Adding recipes")
             Group {
                 Text(
