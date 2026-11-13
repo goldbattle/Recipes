@@ -49,7 +49,8 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.net.URLEncoder
 
-private const val HOME = "https://www.google.com/"
+/** Built-in start page: a recipe search and a list of popular recipe sites. */
+private const val HOME = "file:///android_asset/start.html"
 
 /** Browser state that outlives the screen (the WebView itself lives as long as the activity). */
 object Web {
