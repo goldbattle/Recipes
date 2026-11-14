@@ -3,6 +3,8 @@ package com.aria.recipes
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -15,6 +17,28 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -66,6 +90,12 @@ object Web {
     var found by mutableStateOf<Recipe?>(null)
     var canBack by mutableStateOf(false)
     var canForward by mutableStateOf(false)
+    /** Recipe being reviewed under the page before it's saved; null = not reviewing. */
+    var draft by mutableStateOf<Recipe?>(null)
+    /** Review panel open at half height (false = just its title bar, so the page gets the room). */
+    var expanded by mutableStateOf(true)
+    /** Picture you pressed and held on the page, waiting for "use as photo". */
+    var image by mutableStateOf<String?>(null)
 }
 
 /** Collects JSON-LD blocks, plus a synthetic one from schema.org microdata for older sites. */
@@ -149,6 +179,16 @@ fun createWebView(ctx: Context) = WebView(ctx).apply {
             if (p == 100) detect(view)
         }
     }
+    // Press and hold a picture on the page to use it for the recipe.
+    setOnLongClickListener {
+        val hit = hitTestResult
+        if (hit.type != WebView.HitTestResult.IMAGE_TYPE && hit.type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) return@setOnLongClickListener false
+        requestImageRef(Handler(Looper.getMainLooper()) { m ->
+            (m.data.getString("url") ?: hit.extra)?.takeIf { it.startsWith("http") }?.let { Web.image = it }
+            true
+        }.obtainMessage())
+        true
+    }
     loadUrl(Web.url.ifEmpty { HOME })
 }
 
@@ -171,24 +211,56 @@ private fun toUrl(t: String): String {
     }
 }
 
-private fun save(r: Recipe) {
-    Nav.busy = "Saving…"
-    App.scope.launch {
-        val withPhoto = Store.withPhoto(r)
-        Store.save(withPhoto)
-        Nav.busy = null
-        toast("Saved “${r.name}”")
-    }
-}
-
 private fun clip(web: WebView) = web.evaluateJavascript(CLIP_JS) { res ->
     val j = jsResult(res) ?: return@evaluateJavascript toast("Couldn't read this page")
     val url = web.url.orEmpty()
     val parsed = parseText(j.optString("text"))
     val title = j.optString("title").split(" - ", " | ", " – ").first().trim()
-    Nav.tab = Tab.Recipes
-    Nav.draft = parsed.copy(name = if (j.optBoolean("sel") && parsed.name.isNotBlank()) parsed.name else title, sourceUrl = url, source = host(url))
+    discard()
+    Web.draft = parsed.copy(name = if (j.optBoolean("sel") && parsed.name.isNotBlank()) parsed.name else title, sourceUrl = url, source = host(url))
+    Web.expanded = true
 }
+
+/** Opens the review panel with what was detected on the page (or a blank recipe for this page). */
+private fun review(web: WebView): Recipe {
+    Web.draft?.let { return it }
+    val url = web.url.orEmpty()
+    val r = Web.found ?: Recipe(name = web.title.orEmpty(), sourceUrl = url, source = host(url))
+    Web.draft = r
+    Web.expanded = true
+    App.scope.launch {
+        val p = Store.withPhoto(r).photo
+        Web.draft?.takeIf { it.id == r.id && it.photo.isEmpty() }?.let { Web.draft = it.copy(photo = p) }
+    }
+    return r
+}
+
+private fun discard() {
+    Web.draft?.let { Store.cleanup(it.id) } // never saved, so its folder goes
+    Web.draft = null
+}
+
+private fun usePicture(web: WebView, url: String, original: Boolean) {
+    val id = review(web).id
+    Nav.busy = "Getting picture…"
+    App.scope.launch {
+        val name = runCatching { withContext(Dispatchers.IO) { Store.download(url, Store.dir(id)) } }.getOrNull()
+        Nav.busy = null
+        val d = Web.draft?.takeIf { it.id == id }
+        when {
+            name == null -> toast("Couldn't get that picture")
+            d != null -> Web.draft = if (original) d.copy(photos = d.photos + name) else d.copy(photo = name)
+        }
+    }
+}
+
+/** Whatever you've selected on the page, for filling in a section by hand. */
+private fun selection(web: WebView, use: (String) -> Unit) = web.evaluateJavascript("String(window.getSelection())") { res ->
+    val s = runCatching { JSONTokener(res).nextValue() as String }.getOrNull()?.trim().orEmpty()
+    if (s.isEmpty()) toast("First select text on the page: press and hold, then drag") else use(s)
+}
+
+private fun lines(s: String) = s.lines().map { it.trim().trimStart('•', '-', '*', '▢', '☐').trim() }.filter { it.isNotEmpty() }
 
 @Composable
 fun BrowserScreen(web: WebView) {
@@ -221,17 +293,113 @@ fun BrowserScreen(web: WebView) {
             if (Web.progress < 100) Box(Modifier.fillMaxWidth(Web.progress / 100f).fillMaxHeight().background(C.tint))
         }
         AndroidView({ web.also { (it.parent as? ViewGroup)?.removeView(it) } }, Modifier.weight(1f).fillMaxWidth())
-        // Bottom bar only once the page has a recipe.
-        val found = Web.found
-        val saved = found?.let { Store.byUrl(it.sourceUrl) } ?: Store.byUrl(Web.url)
-        AnimatedVisibility(found != null || saved != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Column {
-                Box(Modifier.fillMaxWidth().height(0.5.dp).background(C.separator))
-                Box(Modifier.fillMaxWidth().background(C.bar).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-                    if (saved != null) Button("Saved ✓ Open", filled = false) { Nav.show(saved) }
-                    else Button("Save Recipe") { found?.let(::save) }
+        val draft = Web.draft
+        if (draft != null) Review(web, draft, if (Web.expanded) Modifier.weight(1.25f) else Modifier)
+        else {
+            // Bottom bar only once the page has a recipe.
+            val found = Web.found
+            val saved = found?.let { Store.byUrl(it.sourceUrl) } ?: Store.byUrl(Web.url)
+            AnimatedVisibility(found != null || saved != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Column {
+                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(C.separator))
+                    Box(Modifier.fillMaxWidth().background(C.bar).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        if (saved != null) Button("Saved ✓ Open", filled = false) { Nav.show(saved) }
+                        else Button("Review Recipe") { review(web) }
+                    }
+                }
+            }
+        }
+    }
+    Web.image?.let { url ->
+        AlertDialog(
+            onDismissRequest = { Web.image = null },
+            title = { Text("Use this picture") },
+            text = {
+                Column {
+                    TextButton({ Web.image = null; usePicture(web, url, original = false) }) { Text("As the Recipe Photo", color = C.tint) }
+                    TextButton({ Web.image = null; usePicture(web, url, original = true) }) { Text("Add to Original Photos", color = C.tint) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton({ Web.image = null }) { Text("Cancel", color = C.tint) } },
+            containerColor = C.card,
+        )
+    }
+}
+
+/** The detected recipe, editable under the live page: fix fields, pull in selected text or pictures, then save or discard. */
+@Composable
+private fun Review(web: WebView, r: Recipe, modifier: Modifier) = Column(modifier.fillMaxWidth().background(C.bg)) {
+    fun set(change: Recipe.() -> Recipe) { Web.draft = Web.draft?.change() }
+    Box(Modifier.fillMaxWidth().height(0.5.dp).background(C.separator))
+    Row(Modifier.fillMaxWidth().background(C.bar).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextAction("Discard", color = C.red) { discard() }
+        Row(Modifier.weight(1f).clickable { Web.expanded = !Web.expanded }.padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Text(r.name.ifBlank { "New Recipe" }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Icon(if (Web.expanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, if (Web.expanded) "Shrink" else "Expand", tint = C.secondary)
+        }
+        TextAction("Save", bold = true) {
+            val saved = r.copy(name = r.name.trim().ifBlank { "Untitled Recipe" })
+            Store.save(saved)
+            Web.draft = null
+            toast("Saved “${saved.name}”")
+        }
+    }
+    if (Web.expanded) LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+        item("photos") {
+            LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                items(listOf(r.photo).filter { it.isNotEmpty() } + r.photos, key = { it }) { n ->
+                    Box {
+                        Thumb(Store.file(r, n), Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)).clickable { Nav.photo = Store.file(r, n) })
+                        Icon(Icons.Filled.Cancel, "Remove", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp)
+                            .clickable { set { if (n == photo) copy(photo = "") else copy(photos = photos - n) } })
+                    }
+                }
+                item("hint") {
+                    Text("Press and hold a picture on the page to add it.", fontSize = 13.sp, color = C.secondary, modifier = Modifier.width(170.dp))
+                }
+            }
+        }
+        item("fields") {
+            Group(Modifier.padding(top = 12.dp)) {
+                FieldCell("Name", r.name, "Required") { set { copy(name = it) } }
+                Hairline()
+                FieldCell("Servings", r.servings, "4 servings") { set { copy(servings = it) } }
+                Hairline()
+                FieldCell("Total time", r.totalTime, "45 mins") { set { copy(totalTime = it) } }
+            }
+            Footnote("Press and hold text on the page to select it, then tap “Use Selection” on a section.")
+        }
+        item("ingredients") {
+            Section("Ingredients", web) { s -> set { copy(ingredients = lines(s).joinToString("\n") { prettyAmount(it) }) } }
+            Group { TextArea(r.ingredients, "2 cups flour\n1 tsp salt", 100.dp) { set { copy(ingredients = it) } } }
+        }
+        item("directions") {
+            Section("Directions", web) { s -> set { copy(directions = lines(s).joinToString("\n\n")) } }
+            Group { TextArea(r.directions, "Mix the flour and salt…", 120.dp) { set { copy(directions = it) } } }
+        }
+        item("notes") {
+            Section("Notes", web) { s -> set { copy(notes = s) } }
+            Group { TextArea(r.notes, "Optional", 56.dp) { set { copy(notes = it) } } }
+        }
+        item("more") {
+            Spacer(Modifier.height(20.dp))
+            Group {
+                Cell("More Fields…", chevron = true) {
+                    // Categories, times, description, nutrition: the full editor, still unsaved.
+                    Nav.draft = r
+                    Web.draft = null
+                    Nav.tab = Tab.Recipes
                 }
             }
         }
     }
 }
+
+@Composable
+private fun Section(title: String, web: WebView, use: (String) -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.Bottom) {
+        Box(Modifier.weight(1f)) { SectionHeader(title) }
+        Text("Use Selection", color = C.tint, fontSize = 15.sp, modifier = Modifier.clickable { selection(web, use) }.padding(horizontal = 4.dp, vertical = 7.dp))
+    }

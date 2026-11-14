@@ -141,9 +141,10 @@ fun importUrl(url: String) {
             // Some sites block plain downloads; the browser renders the page and detects it there.
             Nav.open(url)
         } else {
-            Store.save(r)
-            Nav.show(r)
-            toast("Saved “${r.name}”")
+            // Check it over before it's kept: the editor's Cancel throws it away.
+            Nav.tab = Tab.Recipes
+            Nav.recipe = null
+            Nav.draft = r
         }
     }
 }
@@ -206,6 +207,7 @@ class MainActivity : ComponentActivity() {
         BackHandler(Nav.photo != null || Nav.draft != null || Nav.recipe != null || Nav.tab != Tab.Recipes) {
             when {
                 Nav.photo != null -> Nav.photo = null
+                Nav.tab == Tab.Browser && Web.draft != null && Web.expanded -> Web.expanded = false
                 Nav.tab == Tab.Browser && web.value.canGoBack() -> web.value.goBack()
                 Nav.tab != Tab.Recipes -> Nav.tab = Tab.Recipes
                 Nav.draft != null -> Nav.closeDraft()
@@ -221,7 +223,8 @@ class MainActivity : ComponentActivity() {
                         Tab.Settings -> SettingsScreen()
                     }
                 }
-                if (!WindowInsets.isImeVisible) TabBar()
+                // Reviewing a recipe under a page needs all the height it can get.
+                if (!WindowInsets.isImeVisible && !(Nav.tab == Tab.Browser && Web.draft != null)) TabBar()
             }
             AnimatedVisibility(Nav.photo != null, enter = fadeIn(), exit = fadeOut()) {
                 rememberLast(Nav.photo)?.let { PhotoOverlay(it) }

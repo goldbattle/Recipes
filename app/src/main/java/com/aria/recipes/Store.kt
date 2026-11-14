@@ -103,7 +103,8 @@ object Store {
     fun importPhoto(ctx: Context, uri: Uri, into: File, maxEdge: Int = 2400) =
         writePhoto(decode(ImageDecoder.createSource(ctx.contentResolver, uri), maxEdge), into, maxEdge)
 
-    private fun download(url: String, into: File) =
+    /** Downloads a web picture into [into], returning its file name. */
+    fun download(url: String, into: File) =
         writePhoto(decode(ImageDecoder.createSource(ByteBuffer.wrap(fetch(url).use { it.readBytes() })), 1600), into, 1600)
 
     private fun fetch(url: String) = (URL(url).openConnection() as HttpURLConnection).run {
