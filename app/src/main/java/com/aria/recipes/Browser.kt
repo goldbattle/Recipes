@@ -213,8 +213,9 @@ fun createWebView(ctx: Context) = WebView(ctx).apply {
     if (Web.url.isNotEmpty()) loadUrl(Web.url)
 }
 
-/** Leaves the start page for [url]. */
+/** Leaves the start page for [url]; a review left on the last page goes with it. */
 private fun go(web: WebView, url: String) {
+    discard()
     Web.home = false
     Web.fresh = true
     web.loadUrl(url)
@@ -313,7 +314,7 @@ fun BrowserScreen(web: WebView) {
     LaunchedEffect(Nav.browse) {
         Nav.browse?.let { go(web, it); Nav.browse = null }
     }
-    if (Web.home && Web.draft == null) return StartPage(web)
+    if (Web.home) return StartPage(web)
     var text by remember(Web.url) { mutableStateOf(Web.url) }
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(C.bg).statusBarsPadding()) {

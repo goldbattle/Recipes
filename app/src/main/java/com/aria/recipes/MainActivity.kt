@@ -215,7 +215,7 @@ class MainActivity : ComponentActivity() {
         BackHandler(Nav.photo != null || Nav.draft != null || Nav.recipe != null || Nav.tab != Tab.Recipes) {
             when {
                 Nav.photo != null -> Nav.photo = null
-                Nav.tab == Tab.Browser && Web.draft != null && Web.expanded -> Web.expanded = false
+                Nav.tab == Tab.Browser && !Web.home && Web.draft != null && Web.expanded -> Web.expanded = false
                 Nav.tab == Tab.Browser && !Web.home -> browserBack(web.value)
                 Nav.tab != Tab.Recipes -> Nav.tab = Tab.Recipes
                 Nav.draft != null -> Nav.closeDraft()
@@ -232,7 +232,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 // Reviewing a recipe under a page needs all the height it can get.
-                if (!WindowInsets.isImeVisible && !(Nav.tab == Tab.Browser && Web.draft != null)) TabBar()
+                if (!WindowInsets.isImeVisible && !(Nav.tab == Tab.Browser && !Web.home && Web.draft != null)) TabBar()
             }
             AnimatedVisibility(Nav.photo != null, enter = fadeIn(), exit = fadeOut()) {
                 rememberLast(Nav.photo)?.let { PhotoOverlay(it) }
