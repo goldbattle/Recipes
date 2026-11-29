@@ -279,6 +279,14 @@ private fun RowScope.TabItem(tab: Tab, label: String, icon: ImageVector) {
     }
 }
 
+/** Apps you can move over from, and where each one's export is. */
+private val MIGRATE = listOf(
+    "Paprika" to "Settings › Export Recipes (.paprikarecipes)",
+    "Mela" to "select recipes › Share › Export (.melarecipes)",
+    "Nextcloud Cookbook" to "zip the Recipes folder from Nextcloud Files",
+    "Other apps (schema.org JSON)" to "a .json recipe, or a .zip of them",
+)
+
 @Composable
 private fun SettingsScreen() {
     val ctx = LocalContext.current
@@ -286,38 +294,43 @@ private fun SettingsScreen() {
         if (uri == null) return@rememberLauncherForActivityResult
         Nav.busy = "Importing…"
         App.scope.launch {
-            val n = runCatching { Store.importPaprika(ctx, uri) }
+            val n = runCatching { Store.importFile(ctx, uri) }
             Nav.busy = null
             toast(n.fold({ "Imported $it recipes" }, { "Import failed: ${it.message}" }))
         }
     }
-    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         Nav.busy = "Exporting…"
         App.scope.launch {
-            val r = runCatching { Store.exportPaprika(ctx, uri) }
+            val r = runCatching { Store.exportBackup(ctx, uri) }
             Nav.busy = null
             toast(r.fold({ "Exported ${Store.recipes.size} recipes" }, { "Export failed: ${it.message}" }))
         }
     }
     Page("Settings") {
         item {
-            SectionHeader("Library")
+            SectionHeader("Backup")
             Group {
                 Cell("Export Backup", chevron = true) {
-                    exporter.launch("Recipes ${java.time.LocalDate.now()}.paprikarecipes")
+                    exporter.launch("Recipes Backup ${java.time.LocalDate.now()}.zip")
                 }
                 Hairline()
-                // Backups use the .paprikarecipes format, so one importer reads both.
+                // One importer for everything: it tells the formats apart by what's inside the file.
                 Cell("Restore from Backup", chevron = true) { importer.launch(arrayOf("*/*")) }
-                Hairline()
-                Cell("Import from Paprika", chevron = true) { importer.launch(arrayOf("*/*")) }
             }
             Footnote(
-                "A backup holds every recipe with its photos, originals and cooking history. Restoring puts back the recipes in it, " +
-                    "replacing the same recipes here, and leaves any others alone; it never duplicates. " +
-                    "Paprika files come from Paprika › Settings › Export Recipes.",
+                "A backup is a .zip with a folder per recipe: recipe.json plus its photos, originals and cooking-history pictures. " +
+                    "Restoring replaces those recipes here and leaves any others alone; it never duplicates.",
             )
+            SectionHeader("Migrate")
+            Group {
+                MIGRATE.forEachIndexed { i, (app, _) ->
+                    if (i > 0) Hairline()
+                    Cell(app, chevron = true) { importer.launch(arrayOf("*/*")) }
+                }
+            }
+            Footnote("Export from your old app, then pick the file here.\n" + MIGRATE.joinToString("\n") { (app, how) -> "$app: $how" })
             SectionHeader("Browser")
             Group {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

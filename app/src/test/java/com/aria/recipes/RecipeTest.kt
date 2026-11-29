@@ -111,7 +111,22 @@ class RecipeTest {
         assertTrue(sameUrl("http://site.com/stew", r.sourceUrl))
     }
 
-    @Test fun paprikaExport() {
+    @Test fun migrate() {
+        val mela = foreignRecipe("""{"id":"x","title":"Soup","text":"Warm.","ingredients":"# Base\n2 carrots\n1 onion","instructions":"Chop.\nSimmer.",
+            "yield":"4","categories":["Dinner"],"link":"https://www.site.com/soup","images":[]}""")!!
+        assertEquals("Soup", mela.name)
+        assertEquals("Base:\n2 carrots\n1 onion", mela.ingredients)
+        assertEquals(listOf("Dinner"), mela.categories)
+        assertEquals("site.com", mela.source)
+        val ld = foreignRecipe("""{"@context":"http://schema.org","@type":"Recipe","name":"Bread","recipeIngredient":["3 cups flour"],
+            "recipeInstructions":"Knead.","url":"https://bake.org/bread"}""")!!
+        assertEquals("Bread", ld.name)
+        assertEquals("bake.org", ld.source)
+        assertEquals(null, foreignRecipe("""{"hello":1}"""))
+    }
+
+    /** Your own Paprika export, if one is lying around in .aria_uploads (skipped otherwise). */
+    @Test fun paprikaImport() {
         val f = File("../.aria_uploads").listFiles()?.firstOrNull { it.name.endsWith(".paprikarecipes") } ?: return
         val all = mutableListOf<Recipe>()
         var photos = 0
@@ -126,5 +141,8 @@ class RecipeTest {
         for (r in all) for (l in r.ingredients.lines()) for (f in listOf(0.5, 1.5, 2.0, 3.0)) scaleLine(l, f)
         // Round trip through our own format
         assertEquals(tso, Recipe.fromJson(tso.toJson()))
+        val cooked = tso.copy(history = listOf(Cooking(2_000, false, "Christmas", listOf("a.jpg")), Cooking(1_000, true)))
+        assertEquals(cooked, Recipe.fromJson(cooked.toJson()))
+        assertEquals(2_000L, cooked.cooked)
     }
 }

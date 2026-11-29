@@ -13,14 +13,13 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
 import java.util.Base64
-import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.coroutines.resume
 
@@ -185,12 +184,42 @@ object Store {
 
     // ---------- Backups: a plain zip, one folder per recipe with recipe.json and its .jpg files ----------
 
-    /** Restores a backup or imports a Paprika export, whichever the file is. */
+    /** Restores a backup or imports another app's export, telling them apart by what's inside. */
     suspend fun importFile(ctx: Context, uri: Uri): Int {
-        val paprika = withContext(Dispatchers.IO) {
-            ctx.contentResolver.openInputStream(uri)!!.use { ZipInputStream(it).nextEntry?.name?.endsWith(".paprikarecipe") == true }
+        val first = withContext(Dispatchers.IO) {
+            runCatching { ctx.contentResolver.openInputStream(uri)!!.use { ZipInputStream(it).nextEntry?.name } }.getOrNull()
         }
-        return if (paprika) importPaprika(ctx, uri) else importBackup(ctx, uri)
+        return when {
+            first == null -> importForeign(ctx, uri, zipped = false) // one .melarecipe or .json file
+            first.endsWith(".paprikarecipe") -> importPaprika(ctx, uri)
+            first.endsWith(".melarecipe") || first.endsWith(".json") && '/' !in first -> importForeign(ctx, uri, zipped = true)
+            else -> importBackup(ctx, uri) // folders with recipe.json: ours, or Nextcloud Cookbook's
+        }
+    }
+
+    /** Mela or schema.org JSON recipes: a single file, or a zip of them. Embedded (Mela) or linked images become the photo. */
+    private suspend fun importForeign(ctx: Context, uri: Uri, zipped: Boolean): Int {
+        val imported = withContext(Dispatchers.IO) {
+            val texts = mutableListOf<String>()
+            ctx.contentResolver.openInputStream(uri)!!.use { input ->
+                if (!zipped) texts += input.readBytes().toString(Charsets.UTF_8)
+                else ZipInputStream(input).let { zip ->
+                    generateSequence { zip.nextEntry }.filter { !it.isDirectory }.forEach { texts += zip.readBytes().toString(Charsets.UTF_8) }
+                }
+            }
+            texts.mapNotNull { text ->
+                val r = foreignRecipe(text) ?: return@mapNotNull null
+                val embedded = runCatching { JSONObject(text).optJSONArray("images")?.optString(0) }.getOrNull().orEmpty()
+                val photo = runCatching {
+                    dir(r.id).mkdirs()
+                    File(dir(r.id), "photo.jpg").writeBytes(Base64.getMimeDecoder().decode(embedded))
+                    "photo.jpg"
+                }.getOrNull().takeIf { embedded.isNotEmpty() }.orEmpty()
+                (if (photo.isEmpty()) withPhoto(r) else r.copy(photo = photo)).also(::write)
+            }
+        }
+        imported.forEach { put(it); cleanup(it.id) }
+        return imported.size
     }
 
     /** Every recipe with its photo, originals and cooking-history photos. */
@@ -229,7 +258,12 @@ object Store {
                     }
                 }
                 folders.values.mapNotNull { d ->
-                    val r = runCatching { Recipe.fromJson(JSONObject(File(d, "recipe.json").readText())) }.getOrNull() ?: return@mapNotNull null
+                    val json = runCatching { File(d, "recipe.json").readText() }.getOrNull() ?: return@mapNotNull null
+                    val r = runCatching { JSONObject(json).takeIf { it.has("uid") }?.let { Recipe.fromJson(it) } }.getOrNull()
+                        ?: foreignRecipe(json)?.let { f -> // Nextcloud Cookbook keeps the picture as full.jpg beside it
+                            val pics = d.list().orEmpty().filter { it.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "webp") }
+                            f.copy(photo = pics.firstOrNull { it.startsWith("full") } ?: pics.firstOrNull().orEmpty(), imageUrl = "")
+                        } ?: return@mapNotNull null
                     val dest = dir(r.id).apply { deleteRecursively(); mkdirs() }
                     d.listFiles()?.forEach { if (it.name != "recipe.json") it.copyTo(File(dest, it.name), overwrite = true) }
                     // A photo the backup didn't include isn't kept as a broken link.

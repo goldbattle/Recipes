@@ -16,9 +16,7 @@ import kotlin.math.roundToInt
 
 // Pure Kotlin (no Android), so all of it runs in plain JVM unit tests.
 
-/**
- * One recipe, stored as recipe.json in its own folder alongside its photos.
- */
+/** One recipe, stored as recipe.json in its own folder alongside its photos. */
 data class Recipe(
     val id: String = UUID.randomUUID().toString().uppercase(),
     val name: String = "",
@@ -54,7 +52,7 @@ data class Recipe(
         .put("source", source).put("source_url", sourceUrl).put("categories", JSONArray(categories))
         .put("rating", rating).put("photo", photo)
         .put("photos", JSONArray(photos.map { JSONObject().put("filename", it).put("name", it) }))
-        .put("original", original).put("image_url", imageUrl).put("created", created).put("difficulty", "")
+        .put("original", original).put("image_url", imageUrl).put("created", created)
         .put("cook_history", JSONArray(history.map {
             JSONObject().put("time", it.time).put("auto", it.auto).put("note", it.note).put("photos", JSONArray(it.photos))
         }))
@@ -65,7 +63,7 @@ data class Recipe(
     companion object {
         val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         private val SAFE_ID = Regex("[A-Za-z0-9-]{1,64}")
-        private val SAFE_FILE = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
+        val SAFE_FILE = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
 
         /** Ids and file names come from imported files, so anything that could escape the recipe folder is dropped. */
         fun fromJson(j: JSONObject) = Recipe(
@@ -104,11 +102,35 @@ private fun strings(v: Any?): List<String> = when (v) {
     else -> emptyList()
 }
 
-/** Reads a Paprika .paprikarecipes export: a zip of gzipped JSON recipes, photos inlined as base64. */
+/** Reads a .paprikarecipes export (for moving over from Paprika): a zip of gzipped JSON recipes, photos inlined as base64. */
 fun readPaprika(input: InputStream, each: (JSONObject) -> Unit) = ZipInputStream(input).let { zip ->
     generateSequence { zip.nextEntry }.filter { !it.isDirectory }.forEach {
         each(JSONObject(GZIPInputStream(zip).bufferedReader().readText())) // not closed: that would close the zip
     }
+}
+
+// ---------- Other apps' recipe files ----------
+
+/**
+ * A recipe from another app's JSON: Mela (.melarecipe) or schema.org Recipe JSON (Nextcloud Cookbook,
+ * Mealie, Tandoor and most others that export "JSON-LD"). Null when it's neither.
+ */
+fun foreignRecipe(text: String): Recipe? {
+    val j = runCatching { JSONObject(text.trim()) }.getOrNull() ?: return recipeFromLd(listOf(text), "")
+    if (j.has("title") && j.opt("ingredients") is String) {
+        val link = j.str("link")
+        return Recipe(
+            name = j.str("title"), description = j.str("text"),
+            // Mela marks group headings with "#".
+            ingredients = j.str("ingredients").lines().joinToString("\n") { l ->
+                if (l.trimStart().startsWith("#")) l.trimStart('#', ' ').trimEnd(':') + ":" else l
+            },
+            directions = j.str("instructions"), notes = j.str("notes"), nutrition = j.str("nutrition"),
+            servings = j.str("yield"), prepTime = j.str("prepTime"), cookTime = j.str("cookTime"), totalTime = j.str("totalTime"),
+            categories = strings(j.opt("categories")), sourceUrl = link, source = if (link.isBlank()) "" else host(link),
+        )
+    }
+    return recipeFromLd(listOf(text), j.str("url"))?.copy(categories = strings(j.opt("recipeCategory")).filter { it.isNotBlank() })
 }
 
 // ---------- Quantities and scaling ----------

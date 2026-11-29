@@ -532,8 +532,7 @@ private fun CookingCard(r: Recipe, h: Cooking) {
             update(h.time) { it.copy(photos = it.photos + names) }
         }
     }
-    val zone = java.time.ZoneId.systemDefault()
-    val at = java.time.Instant.ofEpochMilli(h.time).atZone(zone)
+    val at = java.time.Instant.ofEpochMilli(h.time).atZone(java.time.ZoneId.systemDefault())
     Group(Modifier.padding(top = 12.dp)) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickable {
@@ -549,7 +548,7 @@ private fun CookingCard(r: Recipe, h: Cooking) {
             IconAction(Icons.Filled.Delete, "Delete") { confirm = true }
         }
         Hairline()
-        TextArea(h.note, "Add a note: the occasion, who was there, what you changed…", 44.dp) { n -> update(h.time) { it.copy(note = n) } }
+        TextArea(h.note, "Add a note: the occasion, who was there, what you changed", 44.dp) { n -> update(h.time) { it.copy(note = n) } }
         LazyRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(h.photos, key = { it }) { n ->
                 val f = Store.file(r, n)

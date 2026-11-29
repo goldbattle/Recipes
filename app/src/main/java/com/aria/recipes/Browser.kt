@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -267,7 +268,7 @@ fun BrowserScreen(web: WebView) {
     LaunchedEffect(Nav.browse) {
         Nav.browse?.let { web.loadUrl(it); Nav.browse = null }
     }
-    var text by remember(Web.url) { mutableStateOf(Web.url) }
+    var text by remember(Web.url) { mutableStateOf(if (Web.url == HOME) "" else Web.url) }
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(C.bg).statusBarsPadding()) {
         // Everything on one row at the top, so the page gets the height.
@@ -329,7 +330,7 @@ fun BrowserScreen(web: WebView) {
 
 /** The detected recipe, editable under the live page: fix fields, pull in selected text or pictures, then save or discard. */
 @Composable
-private fun Review(web: WebView, r: Recipe, modifier: Modifier) = Column(modifier.fillMaxWidth().background(C.bg)) {
+private fun Review(web: WebView, r: Recipe, modifier: Modifier) = Column(modifier.fillMaxWidth().background(C.bg).navigationBarsPadding()) {
     fun set(change: Recipe.() -> Recipe) { Web.draft = Web.draft?.change() }
     Box(Modifier.fillMaxWidth().height(0.5.dp).background(C.separator))
     Row(Modifier.fillMaxWidth().background(C.bar).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
