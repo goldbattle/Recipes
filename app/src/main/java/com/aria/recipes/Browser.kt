@@ -63,6 +63,12 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,10 +87,20 @@ import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
 /** Built-in start page: a recipe search and a list of popular recipe sites. */
-private const val HOME = "file:///android_asset/start.html"
+/** Sites on the start page, for finding something new. */
+private val SITES = listOf(
+    "Allrecipes" to "allrecipes.com", "Serious Eats" to "seriouseats.com", "BBC Good Food" to "bbcgoodfood.com",
+    "RecipeTin Eats" to "recipetineats.com", "Budget Bytes" to "budgetbytes.com", "Simply Recipes" to "simplyrecipes.com",
+    "King Arthur Baking" to "kingarthurbaking.com/recipes", "Sally's Baking Addiction" to "sallysbakingaddiction.com",
+    "Smitten Kitchen" to "smittenkitchen.com", "Love and Lemons" to "loveandlemons.com", "Minimalist Baker" to "minimalistbaker.com",
+    "The Kitchn" to "thekitchn.com", "Food52" to "food52.com/recipes", "Epicurious" to "epicurious.com",
+    "Food Network" to "foodnetwork.com/recipes",
+)
 
 /** Browser state that outlives the screen (the WebView itself lives as long as the activity). */
 object Web {
+    /** Showing the start page (search and sites) instead of the web page. */
+    var home by mutableStateOf(true)
     var url by mutableStateOf("")
     var progress by mutableIntStateOf(100)
     /** Recipe detected on the current page, ready to save with one tap. */
@@ -190,7 +206,13 @@ fun createWebView(ctx: Context) = WebView(ctx).apply {
         }.obtainMessage())
         true
     }
-    loadUrl(Web.url.ifEmpty { HOME })
+    if (Web.url.isNotEmpty()) loadUrl(Web.url)
+}
+
+/** Leaves the start page for [url]. */
+private fun go(web: WebView, url: String) {
+    Web.home = false
+    web.loadUrl(url)
 }
 
 private fun detect(v: WebView) {
@@ -266,14 +288,16 @@ private fun lines(s: String) = s.lines().map { it.trim().trimStart('•', '-', '
 @Composable
 fun BrowserScreen(web: WebView) {
     LaunchedEffect(Nav.browse) {
-        Nav.browse?.let { web.loadUrl(it); Nav.browse = null }
+        Nav.browse?.let { go(web, it); Nav.browse = null }
     }
-    var text by remember(Web.url) { mutableStateOf(if (Web.url == HOME) "" else Web.url) }
+    if (Web.home && Web.draft == null) return StartPage(web)
+    var text by remember(Web.url) { mutableStateOf(Web.url) }
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(C.bg).statusBarsPadding()) {
         // Everything on one row at the top, so the page gets the height.
         Row(Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(Icons.Filled.ChevronLeft, "Back", Web.canBack) { web.goBack() }
+            // On the first page, Back returns to the start page.
+            IconAction(Icons.Filled.ChevronLeft, "Back") { if (Web.canBack) web.goBack() else Web.home = true }
             IconAction(Icons.Filled.ChevronRight, "Forward", Web.canForward) { web.goForward() }
             SearchField(
                 text, "Search or enter website", { text = it }, Modifier.weight(1f),
@@ -285,7 +309,7 @@ fun BrowserScreen(web: WebView) {
                 IconAction(Icons.Filled.MoreVert, "More") { menu = true }
                 DropdownMenu(menu, { menu = false }, containerColor = C.card) {
                     DropdownMenuItem({ Text("Reload") }, { menu = false; web.reload() }, trailingIcon = { Icon(Icons.Filled.Refresh, null) })
-                    DropdownMenuItem({ Text("Home") }, { menu = false; web.loadUrl(HOME) }, trailingIcon = { Icon(Icons.Filled.Home, null) })
+                    DropdownMenuItem({ Text("Home") }, { menu = false; Web.home = true }, trailingIcon = { Icon(Icons.Filled.Home, null) })
                     DropdownMenuItem({ Text("Clip Page") }, { menu = false; clip(web) }, trailingIcon = { Icon(Icons.Filled.ContentCut, null) })
                 }
             }
@@ -326,6 +350,101 @@ fun BrowserScreen(web: WebView) {
             containerColor = C.card,
         )
     }
+}
+
+/**
+ * Sites your recipes came from with how many each, the one you added or cooked from most recently
+ * first, so the start page follows what you actually use.
+ */
+/** "Www.Example.com" and "example.com" are the same site. */
+fun site(source: String) = source.trim().lowercase().removePrefix("www.")
+
+fun recentSites(recipes: List<Recipe>, max: Int = 8): List<Pair<String, Int>> {
+    fun added(r: Recipe) = runCatching {
+        java.time.LocalDateTime.parse(r.created, Recipe.STAMP).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }.getOrDefault(0L)
+    return recipes.filter { '.' in it.source }.groupBy { site(it.source) }.entries
+        .sortedByDescending { (_, rs) -> rs.maxOf { maxOf(it.cooked, added(it)) } }
+        .take(max).map { (site, rs) -> site to rs.size }
+}
+
+/** Browser tab's front page, styled like the rest of the app: search, your sites, popular sites. */
+@Composable
+private fun StartPage(web: WebView) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var showHidden by rememberSaveable { mutableStateOf(false) }
+    val hidden = Prefs.hiddenSites
+    if (hidden.isEmpty()) showHidden = false
+    val yours by remember { derivedStateOf { recentSites(Store.recipes.filter { site(it.source) !in Prefs.hiddenSites }) } }
+    // Popular ones you already use are in Your Sites.
+    val popular = SITES.filter { (_, s) -> s !in hidden && yours.none { it.first == s.substringBefore('/') } }
+    fun hide(site: String) = Prefs.updateHiddenSites(hidden + site)
+    Page("Find a Recipe") {
+        item("search") {
+            SearchField(query, "Search recipes or enter a website", { query = it }, onSubmit = {
+                val q = query.trim()
+                // A plain search is for recipes, so say so; a website goes straight there.
+                if (q.isNotEmpty()) go(web, toUrl(if (' ' in q || '.' !in q) (if ("recipe" in q.lowercase()) q else "$q recipe") else q))
+            })
+            Footnote("Open any recipe page and a Review Recipe button appears at the bottom.")
+        }
+        if (Web.url.isNotEmpty()) item("last") {
+            SectionHeader("Last Page")
+            Group { Cell(web.title?.takeIf { it.isNotBlank() } ?: host(Web.url), host(Web.url), chevron = true) { Web.home = false } }
+        }
+        if (yours.isNotEmpty()) item("yours") {
+            SectionHeader("Your Sites")
+            Group {
+                yours.forEachIndexed { i, (site, n) ->
+                    if (i > 0) Hairline()
+                    key(site) {
+                        Swipeable({ hide(site) }) { Cell(site, if (n == 1) "1 recipe" else "$n recipes", chevron = true) { go(web, "https://$site") } }
+                    }
+                }
+            }
+            Footnote("Where your recipes come from, most recently added or cooked first. Swipe one away to hide it.")
+        }
+        if (popular.isNotEmpty()) item("sites") {
+            SectionHeader("Popular Sites")
+            Group {
+                popular.forEachIndexed { i, (name, site) ->
+                    if (i > 0) Hairline()
+                    key(site) { Swipeable({ hide(site) }) { Cell(name, chevron = true) { go(web, "https://$site") } } }
+                }
+            }
+        }
+        if (hidden.isNotEmpty()) item("hidden") {
+            Group(Modifier.padding(top = 24.dp)) {
+                val n = "${hidden.size} Hidden ${if (hidden.size == 1) "Site" else "Sites"}"
+                Cell(if (showHidden) "Done" else "Show $n", color = C.tint) { showHidden = !showHidden }
+                // Swipe one back if it was hidden by accident.
+                if (showHidden) hidden.sorted().forEach { site ->
+                    Hairline()
+                    key(site) {
+                        Swipeable({ Prefs.updateHiddenSites(Prefs.hiddenSites - site) }, "Show", Color(0xFF34C759)) {
+                            Cell(SITES.firstOrNull { it.second == site }?.first ?: site, color = C.secondary)
+                        }
+                    }
+                }
+            }
+            if (showHidden) Footnote("Swipe a site to put it back on the list.")
+        }
+    }
+}
+
+/** A row you can swipe left for an action (hide, or show again), with the action's label behind it like iOS. */
+@Composable
+private fun Swipeable(onSwipe: () -> Unit, label: String = "Hide", color: Color = Color(0xFFFF3B30), content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState()
+    LaunchedEffect(state.currentValue) { if (state.currentValue == SwipeToDismissBoxValue.EndToStart) onSwipe() }
+    SwipeToDismissBox(
+        state, enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(Modifier.fillMaxSize().background(color).padding(end = 20.dp), contentAlignment = Alignment.CenterEnd) {
+                Text(label, color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        },
+    ) { Box(Modifier.background(C.card)) { content() } }
 }
 
 /** The detected recipe, editable under the live page: fix fields, pull in selected text or pictures, then save or discard. */

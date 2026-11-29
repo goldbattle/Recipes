@@ -12,7 +12,8 @@ yourself.
 
 - **Browser with recipe detection.** Open any recipe page and a Review Recipe button appears. The recipe opens in an
   editor under the live page: fix any field, select text on the page and tap Use Selection to fill a section, or
-  press and hold a picture to use it. Works on print pages too. Built-in ad blocking (can be turned off).
+  press and hold a picture to use it. Works on print pages too. Built-in ad blocking (can be turned off). It opens on a
+  start page with a search, the sites your recipes come from (most recently used first; swipe to hide) and popular sites.
 - **Share anything to the app.** A link is downloaded and parsed; text (a recipe from a family member) is split into
   ingredients and directions; photos of a recipe card are read with on-device OCR. The original text and photos are
   kept with the recipe, so nothing is lost to a bad parse.

@@ -111,6 +111,14 @@ class RecipeTest {
         assertTrue(sameUrl("http://site.com/stew", r.sourceUrl))
     }
 
+    @Test fun recentSitesOrder() {
+        val old = Recipe(name = "a", source = "old.com", created = "2020-01-01 10:00:00")
+        val cookedLately = Recipe(name = "b", source = "cook.com", created = "2020-01-01 10:00:00", history = listOf(Cooking(System.currentTimeMillis(), false)))
+        val added = Recipe(name = "c", source = "new.com", created = "2025-06-01 10:00:00")
+        val sites = recentSites(listOf(old, added, cookedLately, old.copy(name = "d", source = "Old.com"), Recipe(name = "e", source = "")))
+        assertEquals(listOf("cook.com" to 1, "new.com" to 1, "old.com" to 2), sites)
+    }
+
     @Test fun migrate() {
         val mela = foreignRecipe("""{"id":"x","title":"Soup","text":"Warm.","ingredients":"# Base\n2 carrots\n1 onion","instructions":"Chop.\nSimmer.",
             "yield":"4","categories":["Dinner"],"link":"https://www.site.com/soup","images":[]}""")!!

@@ -84,12 +84,18 @@ object Prefs {
         private set
     var sort by mutableStateOf(Sort.Recent)
         private set
+    /** Sites swiped off the browser's start page. */
+    var hiddenSites by mutableStateOf(emptySet<String>())
+        private set
 
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
         blockAds = sp.getBoolean("blockAds", true)
         sort = Sort.entries.getOrElse(sp.getInt("sort", 0)) { Sort.Recent }
+        hiddenSites = sp.getStringSet("hiddenSites", null).orEmpty().toSet()
     }
+
+    fun updateHiddenSites(s: Set<String>) { hiddenSites = s; sp.edit().putStringSet("hiddenSites", s).apply() }
 
     fun updateBlockAds(on: Boolean) { blockAds = on; sp.edit().putBoolean("blockAds", on).apply() }
     fun updateSort(s: Sort) { sort = s; sp.edit().putInt("sort", s.ordinal).apply() }
@@ -210,7 +216,8 @@ class MainActivity : ComponentActivity() {
             when {
                 Nav.photo != null -> Nav.photo = null
                 Nav.tab == Tab.Browser && Web.draft != null && Web.expanded -> Web.expanded = false
-                Nav.tab == Tab.Browser && web.value.canGoBack() -> web.value.goBack()
+                Nav.tab == Tab.Browser && !Web.home && web.value.canGoBack() -> web.value.goBack()
+                Nav.tab == Tab.Browser && !Web.home -> Web.home = true
                 Nav.tab != Tab.Recipes -> Nav.tab = Tab.Recipes
                 Nav.draft != null -> Nav.closeDraft()
                 else -> Nav.recipe = null
