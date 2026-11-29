@@ -115,6 +115,8 @@ object Web {
     var expanded by mutableStateOf(true)
     /** Picture you pressed and held on the page, waiting for "use as photo". */
     var image by mutableStateOf<String?>(null)
+    /** Asking whether to save the review before going to the start page. */
+    var leaving by mutableStateOf(false)
 }
 
 /** Collects JSON-LD blocks, plus a synthetic one from schema.org microdata for older sites. */
@@ -236,7 +238,18 @@ fun browserBack(web: WebView) {
     val list = web.copyBackForwardList()
     val cur = list.currentItem?.url?.let(::pageKey)
     val to = (list.currentIndex - 1 downTo 0).firstOrNull { i -> !sameUrl(pageKey(list.getItemAtIndex(i).url), cur.orEmpty()) }
-    if (to != null) web.goBackOrForward(to - list.currentIndex) else Web.home = true
+    if (to != null) web.goBackOrForward(to - list.currentIndex) else goHome()
+}
+
+/** To the start page, first asking about a review that hasn't been saved. */
+private fun goHome() { if (Web.draft != null) Web.leaving = true else Web.home = true }
+
+private fun saveDraft() {
+    val r = Web.draft ?: return
+    val saved = r.copy(name = r.name.trim().ifBlank { "Untitled Recipe" })
+    Store.save(saved)
+    Web.draft = null
+    toast("Saved “${saved.name}”")
 }
 
 private fun detect(v: WebView) {
@@ -333,7 +346,7 @@ fun BrowserScreen(web: WebView) {
                 IconAction(Icons.Filled.MoreVert, "More") { menu = true }
                 DropdownMenu(menu, { menu = false }, containerColor = C.card) {
                     DropdownMenuItem({ Text("Reload") }, { menu = false; web.reload() }, trailingIcon = { Icon(Icons.Filled.Refresh, null) })
-                    DropdownMenuItem({ Text("Home") }, { menu = false; Web.home = true }, trailingIcon = { Icon(Icons.Filled.Home, null) })
+                    DropdownMenuItem({ Text("Home") }, { menu = false; goHome() }, trailingIcon = { Icon(Icons.Filled.Home, null) })
                     DropdownMenuItem({ Text("Clip Page") }, { menu = false; clip(web) }, trailingIcon = { Icon(Icons.Filled.ContentCut, null) })
                 }
             }
@@ -358,6 +371,22 @@ fun BrowserScreen(web: WebView) {
                 }
             }
         }
+    }
+    if (Web.leaving) {
+        fun leave(keep: Boolean) { if (keep) saveDraft() else discard(); Web.leaving = false; Web.home = true }
+        AlertDialog(
+            onDismissRequest = { Web.leaving = false },
+            title = { Text("Save this recipe?") },
+            text = { Text("“${Web.draft?.name?.ifBlank { null } ?: "New Recipe"}” hasn't been saved yet.") },
+            confirmButton = {
+                Row {
+                    TextButton({ leave(false) }) { Text("Discard", color = C.red) }
+                    TextButton({ leave(true) }) { Text("Save", color = C.tint, fontWeight = FontWeight.SemiBold) }
+                }
+            },
+            dismissButton = { TextButton({ Web.leaving = false }) { Text("Cancel", color = C.tint) } },
+            containerColor = C.card,
+        )
     }
     Web.image?.let { url ->
         AlertDialog(
@@ -483,12 +512,7 @@ private fun Review(web: WebView, r: Recipe, modifier: Modifier) = Column(modifie
             Text(r.name.ifBlank { "New Recipe" }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Icon(if (Web.expanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, if (Web.expanded) "Shrink" else "Expand", tint = C.secondary)
         }
-        TextAction("Save", bold = true) {
-            val saved = r.copy(name = r.name.trim().ifBlank { "Untitled Recipe" })
-            Store.save(saved)
-            Web.draft = null
-            toast("Saved “${saved.name}”")
-        }
+        TextAction("Save", bold = true) { saveDraft() }
     }
     if (Web.expanded) LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
         item("photos") {
