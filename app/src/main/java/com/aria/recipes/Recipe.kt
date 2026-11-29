@@ -203,15 +203,17 @@ private val WORDS = linkedMapOf(
     "an" to 1, "a" to 1,
 )
 private val DURATION = Regex(
-    """\b(\d+(?:\.\d+)?|${WORDS.keys.joinToString("|")})(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b""",
+    """\b(\d+(?:\.\d+)?|${WORDS.keys.joinToString("|")})(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)(?:\s+(?:and\s+)?(\d+)\s*(minutes?|mins?|seconds?|secs?))?\b""",
     RegexOption.IGNORE_CASE,
 )
 
 /** Every "4 minutes" / "1 to 2 hours" / "an hour" in [text], with its length in seconds (the low end of a range). */
 fun timers(text: String): List<Pair<IntRange, Int>> = DURATION.findAll(text).mapNotNull { m ->
     val n = m.groupValues[1].lowercase().let { WORDS[it]?.toDouble() ?: it.toDoubleOrNull() } ?: return@mapNotNull null
-    val unit = m.groupValues[2].lowercase()
-    m.range to (n * if (unit.startsWith("h")) 3600 else if (unit.startsWith("m")) 60 else 1).roundToInt()
+    fun secs(unit: String) = if (unit.startsWith("h", true)) 3600 else if (unit.startsWith("m", true)) 60 else 1
+    // "1 hour 35 minutes" is one timer; the second part only counts when it's a smaller unit.
+    val extra = m.groupValues[3].toIntOrNull()?.takeIf { secs(m.groupValues[4]) < secs(m.groupValues[2]) }?.times(secs(m.groupValues[4])) ?: 0
+    m.range to (n * secs(m.groupValues[2])).roundToInt() + extra
 }.filter { it.second > 0 }.toList()
 
 // ---------- Plain text (a text message, OCR of a recipe card) ----------

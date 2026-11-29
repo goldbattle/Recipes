@@ -40,6 +40,8 @@ class RecipeTest {
 
     @Test fun timersAndDurations() {
         assertEquals(listOf(240, 3600, 3600), timers("cook about 4 minutes, then 1 to 2 hours, or an hour").map { it.second })
+        assertEquals(listOf(5700, 6000), timers("bake for 1 hour 35 minutes - 1 hour 40 minutes").map { it.second })
+        assertEquals(listOf(5400), timers("1 hr and 30 min").map { it.second })
         assertEquals("1 hr 20 mins", isoDuration("PT1H20M"))
         assertEquals("1 hr 30 mins", isoDuration("PT90M"))
         assertEquals("45 mins", isoDuration("PT45M"))
