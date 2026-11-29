@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.DropdownMenu
@@ -235,16 +236,26 @@ private fun RecipeDetail(r: Recipe) {
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
     }
-    // Open in the foreground for 90 s counts as cooking it: moves it to the top of Recently Cooked.
+    // Open in the foreground for 90 s and not cooked in the last day: ask whether you're cooking it.
+    var ask by remember { mutableStateOf(false) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(r.id) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             delay(90_000)
-            val now = System.currentTimeMillis()
-            Store[r.id]?.takeIf { cur -> cur.history.none { now - it.time < 6 * 3_600_000L } }
-                ?.let { Store.save(it.copy(history = listOf(Cooking(now, auto = true)) + it.history)) }
+            if (r.id !in Cook.asked && Store[r.id]?.let(::cookedRecently) == null) { Cook.asked += r.id; ask = true }
         }
     }
+    if (ask) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { ask = false },
+        title = { Text("Cooking this now?") },
+        text = { Text("Add today to the cooking history of “${r.name}”.") },
+        confirmButton = {
+            androidx.compose.material3.TextButton({ ask = false; logCooking(r.id) }) { Text("Yes", color = C.tint, fontWeight = FontWeight.SemiBold) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton({ ask = false }) { Text("Not Now", color = C.tint) } },
+        containerColor = C.card,
+    )
+    val takePhoto = rememberTakePhoto(r.id)
     var tab by rememberSaveable(r.id) { mutableIntStateOf(0) }
     var bigPhoto by rememberSaveable(r.id) { mutableStateOf(false) }
     val scale = Cook.scale[r.id] ?: 1.0
@@ -283,6 +294,7 @@ private fun RecipeDetail(r: Recipe) {
                 }
             }
             item("head") { Header(r, scale, bigPhoto) { bigPhoto = !bigPhoto } }
+            cookedRecently(r)?.let { today -> item("today") { CookedToday(r, today, takePhoto) } }
             stickyHeader("tabs") {
                 Box(Modifier.fillMaxWidth().background(C.bg).padding(horizontal = 16.dp, vertical = 6.dp)) {
                     Segmented(listOf("Ingredients", "Directions", "Notes", "History"), tab) { tab = it }
@@ -307,6 +319,70 @@ private fun RecipeDetail(r: Recipe) {
                 }
             }
         }
+    }
+}
+
+private const val DAY = 24 * 3_600_000L
+
+/** The history entry from the last 24 hours, if any. */
+private fun cookedRecently(r: Recipe) = r.history.firstOrNull { System.currentTimeMillis() - it.time in 0 until DAY }
+
+/** Marks [id] cooked today (reusing an entry from the last 24 h), then applies [change] to that entry. */
+private fun logCooking(id: String, change: (Cooking) -> Cooking = { it }) {
+    val cur = Store[id] ?: return
+    val recent = cookedRecently(cur)
+    val h = change((recent ?: Cooking(System.currentTimeMillis(), auto = false)).copy(auto = false))
+    Store.save(cur.copy(history = (cur.history.filter { it !== recent } + h).sortedByDescending { it.time }))
+}
+
+/**
+ * Camera for today's cooking photo. The picture is saved to DCIM/Camera first, so it shows up in
+ * the Gallery like any other, and a copy goes with the recipe.
+ */
+@Composable
+private fun rememberTakePhoto(id: String): () -> Unit {
+    val ctx = LocalContext.current
+    var pending by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = pending ?: return@rememberLauncherForActivityResult
+        pending = null
+        if (!ok) { runCatching { ctx.contentResolver.delete(uri, null, null) }; return@rememberLauncherForActivityResult }
+        App.scope.launch {
+            runCatching { withContext(Dispatchers.IO) { Store.importPhoto(ctx, uri, Store.dir(id), 1600) } }
+                .onSuccess { name -> logCooking(id) { it.copy(photos = it.photos + name) } }
+                .onFailure { toast("Couldn't add the photo") }
+        }
+    }
+    return {
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "IMG_${System.currentTimeMillis()}.jpg")
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "DCIM/Camera")
+        }
+        val uri = runCatching { ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) }.getOrNull()
+        if (uri == null) toast("Couldn't start the camera")
+        else try { pending = uri; camera.launch(uri) } catch (_: android.content.ActivityNotFoundException) {
+            ctx.contentResolver.delete(uri, null, null); pending = null; toast("No camera app")
+        }
+    }
+}
+
+/** One line under the title once you've cooked it today: today's photos and a camera button. */
+@Composable
+private fun CookedToday(r: Recipe, today: Cooking, takePhoto: () -> Unit) = Row(
+    Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+) {
+    Icon(Icons.Filled.CheckCircle, null, tint = C.tint, modifier = Modifier.size(16.dp))
+    Text("Cooked today", fontSize = 13.sp, color = C.secondary, modifier = Modifier.padding(start = 5.dp, end = 8.dp))
+    today.photos.takeLast(4).forEach { n ->
+        val f = Store.file(r, n)
+        Thumb(f, Modifier.padding(end = 4.dp).size(28.dp).clip(RoundedCornerShape(6.dp)).clickable { Nav.photo = f }, size = 120)
+    }
+    Spacer(Modifier.weight(1f))
+    Row(Modifier.clip(RoundedCornerShape(14.dp)).background(C.fill).clickable(onClick = takePhoto).padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Filled.PhotoCamera, null, tint = C.tint, modifier = Modifier.size(16.dp))
+        Text("Add Photo", fontSize = 13.sp, color = C.tint, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
     }
 }
 
@@ -438,7 +514,7 @@ private fun History(r: Recipe) = Column(Modifier.padding(horizontal = 16.dp)) {
     Button("I Cooked This Today", Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Store.save(r.copy(history = listOf(Cooking(System.currentTimeMillis(), auto = false)) + r.history))
     }
-    Footnote("A recipe kept open for a while is logged automatically (Auto). Tap a date to change it; add a note or photos to remember the occasion.")
+    Footnote("Keep a recipe open a while and you're asked whether you're cooking it. Tap a date to change it; add a note or photos to remember the occasion.")
     r.history.forEach { CookingCard(r, it) }
 }
 

@@ -118,6 +118,8 @@ object Nav {
 object Cook {
     val crossed = mutableStateMapOf<String, Set<String>>()
     val scale = mutableStateMapOf<String, Double>()
+    /** Recipes already asked "are you cooking this?" this session, so it's asked once. */
+    val asked = mutableSetOf<String>()
 }
 
 private val URL_RE = Regex("""https?://\S+""")
