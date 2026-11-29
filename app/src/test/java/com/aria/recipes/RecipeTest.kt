@@ -31,6 +31,10 @@ class RecipeTest {
         assertEquals("8 pounds (3.62 kilograms) apples, cut into ¾-inch pieces", scaleLine("4 pounds (1.81 kilograms) apples, cut into ¾-inch pieces", 2.0))
         assertEquals("2 (14 ounce) cans tomatoes", scaleLine("1 (14 ounce) cans tomatoes", 2.0))
         assertEquals("1 cup cream (at least 30% fat) (240 grams)", scaleLine("½ cup cream (at least 30% fat) (120 grams)", 2.0))
+        val flour = "1 pound(s) cake flour ( or pastry flour)about 3 1/2 cups, sifted"
+        assertEquals("2 pound(s) cake flour ( or pastry flour)about 7 cups, sifted", scaleLine(flour, 2.0))
+        assertEquals(listOf("1", "3 1/2"), amountRanges(flour).map { flour.substring(it) })
+        assertEquals("2 cup flour plus 4 tablespoons", scaleLine("1 cup flour plus 2 tablespoons", 2.0))
         assertEquals("1/2 teaspoon salt", prettyAmount("0.5 teaspoon salt"))
         assertEquals("1 1/3 cups milk", prettyAmount("1.333 cups milk"))
         assertEquals("1.5 kg flour", prettyAmount("1.5 kg flour"))

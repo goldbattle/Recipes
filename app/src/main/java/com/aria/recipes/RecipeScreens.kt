@@ -438,15 +438,15 @@ private fun Ingredients(r: Recipe, scale: Double, crossed: Set<String>, toggle: 
             else {
                 val done = "i$i" in crossed
                 val s = scaleLine(l, scale)
-                val end = qtyEnd(s)
+                val bold = amountRanges(s)
                 Row(Modifier.fillMaxWidth().clickable { toggle("i$i") }.padding(horizontal = 16.dp, vertical = 11.dp)) {
                     Icon(if (done) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null,
                         tint = if (done) C.tint else C.tertiary, modifier = Modifier.padding(top = 1.dp).size(22.dp))
                     Spacer(Modifier.width(14.dp))
                     Text(
                         buildAnnotatedString {
-                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(s.take(end)) }
-                            append(s.drop(end))
+                            append(s)
+                            bold.forEach { addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), it.first, it.last + 1) }
                         },
                         fontSize = 17.sp, lineHeight = 23.sp, color = if (done) C.tertiary else C.label,
                         textDecoration = if (done) TextDecoration.LineThrough else null,

@@ -159,20 +159,37 @@ private fun scaleAmount(q: String, f: Double, decimal: Boolean) = NUM_RE.replace
 }
 
 /**
- * Scales the leading amount and unit amounts in parentheses: "2 tablespoons (30ml)" x1.5 ->
- * "3 tablespoons (45ml)". A parenthesis right after the count is a package size and stays: "2 (14 ounce) cans".
+ * The leading amount, plus every later amount that has a unit: "(30ml)", "about 3 1/2 cups", "plus 2 tablespoons".
+ * A parenthesis right after the count is a package size and stays: "2 (14 ounce) cans".
  */
+private fun amounts(line: String): Pair<MatchResult?, List<MatchResult>> {
+    val lead = QTY.find(line)
+    var from = lead?.range?.last?.plus(1) ?: 0
+    if (lead != null) PAREN.find(line, from)?.takeIf { line.substring(from, it.range.first).isBlank() }?.let { from = it.range.last + 1 }
+    return lead to UNIT_AMOUNT.findAll(line, from).toList()
+}
+
+/** Scales every amount in an ingredient line: "1 pound flour, about 3 1/2 cups" x2 -> "2 pound flour, about 7 cups". */
 fun scaleLine(line: String, f: Double): String {
     if (f == 1.0) return line
-    val lead = QTY.find(line)
-    val end = lead?.range?.last?.plus(1) ?: 0
-    val tail = line.substring(end)
-    val head = lead?.let { it.groupValues[1] + scaleAmount(it.groupValues[2], f, METRIC.containsMatchIn(tail)) }.orEmpty()
-    return head + PAREN.replace(tail) { m ->
-        if (lead != null && tail.substring(0, m.range.first).isBlank()) return@replace m.value
-        val inner = m.groupValues[1]
-        "(" + UNIT_AMOUNT.replace(inner) { a -> scaleAmount(a.value, f, METRIC.containsMatchIn(inner.substring(a.range.last + 1))) } + ")"
+    val (lead, rest) = amounts(line)
+    val out = StringBuilder()
+    var at = 0
+    fun metricAfter(m: MatchResult) = METRIC.containsMatchIn(line.substring(m.range.last + 1))
+    if (lead != null) {
+        out.append(lead.groupValues[1]).append(scaleAmount(lead.groupValues[2], f, metricAfter(lead)))
+        at = lead.range.last + 1
     }
+    for (a in rest) {
+        out.append(line, at, a.range.first).append(scaleAmount(a.value, f, metricAfter(a)))
+        at = a.range.last + 1
+    }
+    return out.append(line.substring(at)).toString()
+}
+
+/** The parts of a line to draw bold: its amounts. */
+fun amountRanges(line: String): List<IntRange> = amounts(line).let { (lead, rest) ->
+    listOfNotNull(lead?.let { 0..it.range.last }) + rest.map { it.range }
 }
 
 /** "0.5 teaspoon salt" -> "1/2 teaspoon salt", as sites mean it; metric amounts stay decimal. */
