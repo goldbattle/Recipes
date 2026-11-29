@@ -304,15 +304,19 @@ private fun SettingsScreen() {
         item {
             SectionHeader("Library")
             Group {
-                Cell("Import from Paprika", chevron = true) { importer.launch(arrayOf("*/*")) }
-                Hairline()
                 Cell("Export Backup", chevron = true) {
                     exporter.launch("Recipes ${java.time.LocalDate.now()}.paprikarecipes")
                 }
+                Hairline()
+                // Backups use the .paprikarecipes format, so one importer reads both.
+                Cell("Restore from Backup", chevron = true) { importer.launch(arrayOf("*/*")) }
+                Hairline()
+                Cell("Import from Paprika", chevron = true) { importer.launch(arrayOf("*/*")) }
             }
             Footnote(
-                "Import reads a .paprikarecipes export (Paprika › Settings › Export Recipes); importing again updates, never duplicates. " +
-                    "Export writes the same format with every photo and original included, so it's a complete backup.",
+                "A backup holds every recipe with its photos, originals and cooking history. Restoring puts back the recipes in it, " +
+                    "replacing the same recipes here, and leaves any others alone; it never duplicates. " +
+                    "Paprika files come from Paprika › Settings › Export Recipes.",
             )
             SectionHeader("Browser")
             Group {
