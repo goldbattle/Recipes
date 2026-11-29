@@ -183,26 +183,68 @@ object Store {
         return imported.size
     }
 
-    /** Writes every recipe, photos and originals inlined, as a .paprikarecipes archive. */
-    suspend fun exportPaprika(ctx: Context, uri: Uri) = withContext(Dispatchers.IO) {
-        val b64 = Base64.getEncoder()
+    // ---------- Backups: a plain zip, one folder per recipe with recipe.json and its .jpg files ----------
+
+    /** Restores a backup or imports a Paprika export, whichever the file is. */
+    suspend fun importFile(ctx: Context, uri: Uri): Int {
+        val paprika = withContext(Dispatchers.IO) {
+            ctx.contentResolver.openInputStream(uri)!!.use { ZipInputStream(it).nextEntry?.name?.endsWith(".paprikarecipe") == true }
+        }
+        return if (paprika) importPaprika(ctx, uri) else importBackup(ctx, uri)
+    }
+
+    /** Every recipe with its photo, originals and cooking-history photos. */
+    suspend fun exportBackup(ctx: Context, uri: Uri) = withContext(Dispatchers.IO) {
         val used = mutableSetOf<String>()
         ZipOutputStream(ctx.contentResolver.openOutputStream(uri)!!).use { zip ->
             for (r in recipes.toList()) {
-                val j = r.toJson()
-                file(r, r.photo).takeIf { r.photo.isNotEmpty() && it.exists() }?.let { j.put("photo_data", b64.encodeToString(it.readBytes())) }
-                j.put("cook_history_photos", JSONArray(r.history.flatMap { it.photos }.map { file(r, it) }.filter { it.exists() }.map {
-                    JSONObject().put("filename", it.name).put("data", b64.encodeToString(it.readBytes()))
-                }))
-                j.put("photos", JSONArray(r.photos.map { file(r, it) }.filter { it.exists() }.map {
-                    JSONObject().put("filename", it.name).put("name", it.name).put("data", b64.encodeToString(it.readBytes()))
-                }))
-                val base = r.name.ifBlank { "Recipe" }.replace(Regex("""[\\/:*?"<>|]"""), "_").take(80)
-                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { used.add(it) }
-                zip.putNextEntry(ZipEntry("$name.paprikarecipe"))
-                zip.write(ByteArrayOutputStream().also { GZIPOutputStream(it).use { gz -> gz.write(j.toString().toByteArray()) } }.toByteArray())
+                val base = r.name.ifBlank { "Recipe" }.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().take(80)
+                val folder = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { used.add(it.lowercase()) }
+                zip.putNextEntry(ZipEntry("$folder/recipe.json"))
+                zip.write(r.toJson().toString(2).toByteArray())
                 zip.closeEntry()
+                for (f in (listOf(r.photo) + r.photos + r.history.flatMap { it.photos }).filter { it.isNotEmpty() }.distinct().map { file(r, it) }) {
+                    if (!f.exists()) continue
+                    zip.putNextEntry(ZipEntry("$folder/${f.name}"))
+                    f.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
             }
         }
+    }
+
+    /** Unzips to a scratch folder first, so it doesn't matter what order the files are in (say, after re-zipping by hand). */
+    private suspend fun importBackup(ctx: Context, uri: Uri): Int {
+        val imported = withContext(Dispatchers.IO) {
+            val tmp = File(ctx.cacheDir, "restore").apply { deleteRecursively(); mkdirs() }
+            try {
+                val folders = mutableMapOf<String, File>()
+                ZipInputStream(ctx.contentResolver.openInputStream(uri)!!).use { zip ->
+                    generateSequence { zip.nextEntry }.filter { !it.isDirectory }.forEach { e ->
+                        val name = e.name.substringAfterLast('/')
+                        // Entry paths are only used as map keys; files land under names checked here (no "../" tricks).
+                        if (name != "recipe.json" && !Recipe.SAFE_FILE.matches(name)) return@forEach
+                        val d = folders.getOrPut(e.name.substringBeforeLast('/', "")) { File(tmp, "${folders.size}").apply { mkdirs() } }
+                        File(d, name).outputStream().use { zip.copyTo(it) }
+                    }
+                }
+                folders.values.mapNotNull { d ->
+                    val r = runCatching { Recipe.fromJson(JSONObject(File(d, "recipe.json").readText())) }.getOrNull() ?: return@mapNotNull null
+                    val dest = dir(r.id).apply { deleteRecursively(); mkdirs() }
+                    d.listFiles()?.forEach { if (it.name != "recipe.json") it.copyTo(File(dest, it.name), overwrite = true) }
+                    // A photo the backup didn't include isn't kept as a broken link.
+                    fun has(n: String) = File(dest, n).exists()
+                    r.copy(
+                        photo = r.photo.takeIf(::has).orEmpty(),
+                        photos = r.photos.filter(::has),
+                        history = r.history.map { h -> h.copy(photos = h.photos.filter(::has)) },
+                    ).also(::write)
+                }
+            } finally {
+                tmp.deleteRecursively()
+            }
+        }
+        imported.forEach { put(it); cleanup(it.id) }
+        return imported.size
     }
 }
