@@ -216,8 +216,7 @@ class MainActivity : ComponentActivity() {
             when {
                 Nav.photo != null -> Nav.photo = null
                 Nav.tab == Tab.Browser && Web.draft != null && Web.expanded -> Web.expanded = false
-                Nav.tab == Tab.Browser && !Web.home && web.value.canGoBack() -> web.value.goBack()
-                Nav.tab == Tab.Browser && !Web.home -> Web.home = true
+                Nav.tab == Tab.Browser && !Web.home -> browserBack(web.value)
                 Nav.tab != Tab.Recipes -> Nav.tab = Tab.Recipes
                 Nav.draft != null -> Nav.closeDraft()
                 else -> Nav.recipe = null

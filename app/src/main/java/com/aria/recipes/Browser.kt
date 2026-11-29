@@ -101,6 +101,8 @@ private val SITES = listOf(
 object Web {
     /** Showing the start page (search and sites) instead of the web page. */
     var home by mutableStateOf(true)
+    /** Next page load starts a new history (it was opened from the start page). */
+    var fresh = false
     var url by mutableStateOf("")
     var progress by mutableIntStateOf(100)
     /** Recipe detected on the current page, ready to save with one tap. */
@@ -183,6 +185,8 @@ fun createWebView(ctx: Context) = WebView(ctx).apply {
         override fun onPageFinished(view: WebView, url: String) = detect(view)
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            // Opened from the start page: start a fresh history, so Back leads back to the start page.
+            if (Web.fresh && url != "about:blank") { view.clearHistory(); Web.fresh = false }
             if (!sameUrl(url, Web.url)) Web.found = null
             Web.url = url
             Web.canBack = view.canGoBack()
@@ -212,7 +216,26 @@ fun createWebView(ctx: Context) = WebView(ctx).apply {
 /** Leaves the start page for [url]. */
 private fun go(web: WebView, url: String) {
     Web.home = false
+    Web.fresh = true
     web.loadUrl(url)
+}
+
+/** Same page for going back: bot checks and redirects add entries that differ only by tracking parameters. */
+fun pageKey(url: String): String {
+    val u = url.substringBefore('#')
+    val q = u.substringAfter('?', "").split('&').filter { it.isNotEmpty() && !it.startsWith("__cf") }
+    return u.substringBefore('?') + if (q.isEmpty()) "" else "?" + q.joinToString("&")
+}
+
+/**
+ * Back button and gesture: to the previous *different* page, skipping entries that would just bounce
+ * forward again (a bot check, a redirect); with none, back to the start page.
+ */
+fun browserBack(web: WebView) {
+    val list = web.copyBackForwardList()
+    val cur = list.currentItem?.url?.let(::pageKey)
+    val to = (list.currentIndex - 1 downTo 0).firstOrNull { i -> !sameUrl(pageKey(list.getItemAtIndex(i).url), cur.orEmpty()) }
+    if (to != null) web.goBackOrForward(to - list.currentIndex) else Web.home = true
 }
 
 private fun detect(v: WebView) {
@@ -297,7 +320,7 @@ fun BrowserScreen(web: WebView) {
         // Everything on one row at the top, so the page gets the height.
         Row(Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             // On the first page, Back returns to the start page.
-            IconAction(Icons.Filled.ChevronLeft, "Back") { if (Web.canBack) web.goBack() else Web.home = true }
+            IconAction(Icons.Filled.ChevronLeft, "Back") { browserBack(web) }
             IconAction(Icons.Filled.ChevronRight, "Forward", Web.canForward) { web.goForward() }
             SearchField(
                 text, "Search or enter website", { text = it }, Modifier.weight(1f),

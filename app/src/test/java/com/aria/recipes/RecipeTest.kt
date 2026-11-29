@@ -111,6 +111,12 @@ class RecipeTest {
         assertTrue(sameUrl("http://site.com/stew", r.sourceUrl))
     }
 
+    @Test fun backSkipsBotChecks() {
+        assertEquals(pageKey("https://x.com/a"), pageKey("https://x.com/a?__cf_chl_rt_tk=abc#top"))
+        assertEquals("https://x.com/s?q=1", pageKey("https://x.com/s?__cf_chl_f_tk=z&q=1"))
+        assertTrue(pageKey("https://x.com/s?q=a") != pageKey("https://x.com/s?q=b"))
+    }
+
     @Test fun recentSitesOrder() {
         val old = Recipe(name = "a", source = "old.com", created = "2020-01-01 10:00:00")
         val cookedLately = Recipe(name = "b", source = "cook.com", created = "2020-01-01 10:00:00", history = listOf(Cooking(System.currentTimeMillis(), false)))
