@@ -31,6 +31,9 @@ yourself.
 Build it with `./gradlew assembleRelease` and sideload `app/build/outputs/apk/release/app-release.apk`
 (Android 10 or newer).
 
+The screenshots come from an emulator loaded with a backup and made-up cooking history:
+`tools/load_demo.sh "Recipes Backup.zip"` (see [tools/demo_data.py](tools/demo_data.py)).
+
 ## Privacy
 
 There's no account, no server and no analytics. The app only goes online for pages you open in the browser, links
