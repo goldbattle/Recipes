@@ -443,7 +443,9 @@ private fun StartPage(web: WebView) {
         }
         if (Web.url.isNotEmpty()) item("last") {
             SectionHeader("Last Page")
-            Group { Cell(web.title?.takeIf { it.isNotBlank() } ?: host(Web.url), host(Web.url), chevron = true) { Web.home = false } }
+            // "Banana Bread - Site.com" → "Banana Bread": the site is on the line below.
+            val title = web.title.orEmpty().split(" - ", " | ", " – ").first().trim().ifEmpty { host(Web.url) }
+            Group { Cell(title, chevron = true, subtitle = host(Web.url)) { Web.home = false } }
         }
         if (yours.isNotEmpty()) item("yours") {
             SectionHeader("Your Sites")

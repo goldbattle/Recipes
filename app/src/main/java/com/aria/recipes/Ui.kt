@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -201,12 +202,16 @@ fun Footnote(text: String) =
 fun Hairline(inset: Dp = 16.dp) = Box(Modifier.padding(start = inset).fillMaxWidth().height(0.5.dp).background(C.separator))
 
 @Composable
-fun Cell(title: String, value: String? = null, color: Color = C.label, chevron: Boolean = false, onClick: (() -> Unit)? = null) = Row(
+fun Cell(title: String, value: String? = null, color: Color = C.label, chevron: Boolean = false, subtitle: String? = null, onClick: (() -> Unit)? = null) = Row(
     Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(horizontal = 16.dp, vertical = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Text(title, fontSize = 17.sp, color = color, modifier = Modifier.weight(1f))
+    if (subtitle == null) Text(title, fontSize = 17.sp, color = color, modifier = Modifier.weight(1f))
+    else Column(Modifier.weight(1f)) {
+        Text(title, fontSize = 17.sp, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(subtitle, fontSize = 14.sp, color = C.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
     if (value != null) Text(value, fontSize = 17.sp, color = C.secondary, textAlign = TextAlign.End)
     if (chevron) Icon(Icons.Filled.ChevronRight, null, tint = C.tertiary)
 }
