@@ -15,13 +15,13 @@ python tools/demo_data.py "$1" "$out"
 "$ADB" "${D[@]}" shell am force-stop com.aria.recipes
 "$ADB" "${D[@]}" shell rm -rf /data/local/tmp/recipes
 "$ADB" "${D[@]}" push "$out/recipes" /data/local/tmp/
-"$ADB" "${D[@]}" shell "run-as com.aria.recipes sh -c 'rm -rf files/recipes && cp -r /data/local/tmp/recipes files/'"
+"$ADB" "${D[@]}" shell "run-as com.aria.recipes sh -c 'rm -rf files/recipes && mkdir -p files && cp -r /data/local/tmp/recipes files/'"
 rm -rf "$out"
 
-# Clean status bar: 12:00, full battery and signal, no notifications.
+# Clean status bar: 9:41, full battery and signal, no notifications.
 "$ADB" "${D[@]}" shell settings put global sysui_demo_allowed 1
 "$ADB" "${D[@]}" shell am broadcast -a com.android.systemui.demo -e command enter
-"$ADB" "${D[@]}" shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1200
+"$ADB" "${D[@]}" shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 0941
 "$ADB" "${D[@]}" shell am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false
 "$ADB" "${D[@]}" shell am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4
 "$ADB" "${D[@]}" shell am broadcast -a com.android.systemui.demo -e command notifications -e visible false

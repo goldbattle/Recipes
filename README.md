@@ -5,8 +5,9 @@ of a handwritten card, then cook from them with scaling, cross-off and timers. E
 This entire app is vibe coded and was built for a single user, me, so use it at your own risk and verify the code
 yourself.
 
-<p align="center"><img src="docs/screenshots/list.png" width="200" alt="Recipe list"> <img src="docs/screenshots/ingredients.png" width="200" alt="Ingredients, scaled and crossed off"> <img src="docs/screenshots/directions.png" width="200" alt="Directions with a timer link"> <img src="docs/screenshots/history.png" width="200" alt="Cooking history"></p>
-<p align="center"><img src="docs/screenshots/browser.png" width="200" alt="Browser with a detected recipe"> <img src="docs/screenshots/review.png" width="200" alt="Reviewing a recipe under the page"> <img src="docs/screenshots/prompt.png" width="200" alt="Cooking this now?"> <img src="docs/screenshots/settings.png" width="200" alt="Backup and migrate"></p>
+<p align="center"><img src="docs/screenshots/list.png" width="200" alt="Recipe list with categories"> <img src="docs/screenshots/ingredients.png" width="200" alt="Ingredients, scaled and crossed off"> <img src="docs/screenshots/directions.png" width="200" alt="Directions with a timer link"></p>
+<p align="center"><img src="docs/screenshots/history.png" width="200" alt="Cooking history"> <img src="docs/screenshots/start.png" width="200" alt="Browser start page: search and your sites"> <img src="docs/screenshots/browser.png" width="200" alt="Browser with a detected recipe"></p>
+<p align="center"><img src="docs/screenshots/review.png" width="200" alt="Reviewing a recipe under the page"> <img src="docs/screenshots/prompt.png" width="200" alt="Cooking this now?"> <img src="docs/screenshots/settings.png" width="200" alt="Backup and migrate"></p>
 
 ## Features
 
@@ -25,7 +26,7 @@ yourself.
   A–Z or rating.
 - **Search, categories and ratings** across every recipe and ingredient. New recipes get short, broad categories
   from their name (Breakfast, Mains, Sides, Soups, Salads, Snacks, Breads, Desserts, Drinks, Sauces), which you can
-  change; categories you've set are never touched.
+  change. Imported ones like "Main Dishes" or "Cookies" are folded into the same set.
 - **Backups** are a plain .zip with a folder per recipe: `recipe.json` plus its photos.
 - **Migrate** from Paprika, Mela, Nextcloud Cookbook, or any app that exports schema.org recipe JSON.
 

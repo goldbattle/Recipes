@@ -170,5 +170,6 @@ class RecipeTest {
         assertEquals(listOf("Breakfast", "Desserts"), guessCategories("Caramel Pecan Cinnamon Rolls"))
         assertEquals(emptyList<String>(), guessCategories("DIY Dishwasher Detergent"))
         assertEquals(listOf("Mine"), withCategories(Recipe(name = "Apple Pie", categories = listOf("Mine"))).categories)
+        assertEquals(listOf("Mains", "Desserts"), withCategories(Recipe(name = "x", categories = listOf("Main Dishes", "Cookies", "Ice Cream"))).categories)
     }
 }

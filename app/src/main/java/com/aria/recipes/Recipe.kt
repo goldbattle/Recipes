@@ -469,5 +469,23 @@ fun guessCategories(name: String): List<String> {
     return (if (found.size > 1) found - "Mains" else found).take(2)
 }
 
-/** Fills in categories for a recipe that has none; ones you've set are never touched. */
-fun withCategories(r: Recipe) = if (r.categories.isNotEmpty()) r else r.copy(categories = guessCategories(r.name))
+/** What other apps call the same categories ("Main Dishes", "Cookies"), so imports join the short set. */
+private val SAME_AS = mapOf(
+    "Mains" to "main, mains, main dish, main dishes, main course, main courses, entree, entrees, dinner, dinners",
+    "Desserts" to "dessert, cookies, cakes, pies, ice cream, sweets, baking, candy",
+    "Snacks" to "snack, appetizer, appetizers, starters, finger food",
+    "Sides" to "side, side dish, side dishes",
+    "Soups" to "soup, soups and stews, stews",
+    "Salads" to "salad",
+    "Breads" to "bread",
+    "Drinks" to "drink, beverage, beverages, cocktails, smoothies",
+    "Sauces" to "sauce, condiments, dressings, spices",
+).flatMap { (c, others) -> others.split(", ").map { it to c } }.toMap()
+
+/**
+ * Fills in categories for a recipe that has none, and folds other apps' names into the short set.
+ * Run on new and imported recipes (and once on update); categories you set later are left alone.
+ */
+fun withCategories(r: Recipe) =
+    if (r.categories.isEmpty()) r.copy(categories = guessCategories(r.name))
+    else r.copy(categories = r.categories.map { SAME_AS[it.trim().lowercase()] ?: it }.distinct())

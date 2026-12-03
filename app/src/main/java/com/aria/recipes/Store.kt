@@ -46,9 +46,9 @@ object Store {
         }.sortedBy { it.name.lowercase() }
         // Once, on the update that brought automatic categories: fill them in where a recipe has none.
         val sp = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
-        if (!sp.getBoolean("categorized", false)) {
+        if (!sp.getBoolean("categories2", false)) {
             recipes.replaceAll { r -> withCategories(r).also { if (it.categories != r.categories) write(it) } }
-            sp.edit().putBoolean("categorized", true).apply()
+            sp.edit().putBoolean("categories2", true).apply()
         }
     }
 
