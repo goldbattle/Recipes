@@ -159,4 +159,16 @@ class RecipeTest {
         assertEquals(cooked, Recipe.fromJson(cooked.toJson()))
         assertEquals(2_000L, cooked.cooked)
     }
+
+    @Test fun categoriesFromName() {
+        assertEquals(listOf("Desserts"), guessCategories("The Chocolate Chip Cookie"))
+        assertEquals(listOf("Soups"), guessCategories("Vegetarian French Onion Soup"))
+        assertEquals(listOf("Breads"), guessCategories("20-Minute Pizza Dough"))
+        assertEquals(listOf("Sauces"), guessCategories("Spicy Mayo for Sushi"))
+        assertEquals(listOf("Mains"), guessCategories("Broiled Tilapia with Thai Coconut-Curry Sauce"))
+        assertEquals(listOf("Desserts"), guessCategories("Classic Tiramisù"))
+        assertEquals(listOf("Breakfast", "Desserts"), guessCategories("Caramel Pecan Cinnamon Rolls"))
+        assertEquals(emptyList<String>(), guessCategories("DIY Dishwasher Detergent"))
+        assertEquals(listOf("Mine"), withCategories(Recipe(name = "Apple Pie", categories = listOf("Mine"))).categories)
+    }
 }

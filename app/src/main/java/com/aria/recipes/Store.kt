@@ -44,6 +44,12 @@ object Store {
         recipes += root.listFiles().orEmpty().mapNotNull { d ->
             runCatching { Recipe.fromJson(JSONObject(File(d, "recipe.json").readText())) }.getOrNull()
         }.sortedBy { it.name.lowercase() }
+        // Once, on the update that brought automatic categories: fill them in where a recipe has none.
+        val sp = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+        if (!sp.getBoolean("categorized", false)) {
+            recipes.replaceAll { r -> withCategories(r).also { if (it.categories != r.categories) write(it) } }
+            sp.edit().putBoolean("categorized", true).apply()
+        }
     }
 
     fun dir(id: String) = File(root, id)
@@ -154,7 +160,7 @@ object Store {
             val out = mutableListOf<Recipe>()
             ctx.contentResolver.openInputStream(uri)!!.use { input ->
                 readPaprika(input) { j ->
-                    var r = Recipe.fromJson(j)
+                    var r = withCategories(Recipe.fromJson(j))
                     val d = dir(r.id).apply { mkdirs() }
                     val main = j.str("photo_data")
                     r = if (main.isEmpty()) r.copy(photo = "")
@@ -208,7 +214,7 @@ object Store {
                 }
             }
             texts.mapNotNull { text ->
-                val r = foreignRecipe(text) ?: return@mapNotNull null
+                val r = foreignRecipe(text)?.let(::withCategories) ?: return@mapNotNull null
                 val embedded = runCatching { JSONObject(text).optJSONArray("images")?.optString(0) }.getOrNull().orEmpty()
                 val photo = runCatching {
                     dir(r.id).mkdirs()
@@ -260,7 +266,7 @@ object Store {
                 folders.values.mapNotNull { d ->
                     val json = runCatching { File(d, "recipe.json").readText() }.getOrNull() ?: return@mapNotNull null
                     val r = runCatching { JSONObject(json).takeIf { it.has("uid") }?.let { Recipe.fromJson(it) } }.getOrNull()
-                        ?: foreignRecipe(json)?.let { f -> // Nextcloud Cookbook keeps the picture as full.jpg beside it
+                        ?: foreignRecipe(json)?.let(::withCategories)?.let { f -> // Nextcloud Cookbook keeps the picture as full.jpg beside it
                             val pics = d.list().orEmpty().filter { it.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "webp") }
                             f.copy(photo = pics.firstOrNull { it.startsWith("full") } ?: pics.firstOrNull().orEmpty(), imageUrl = "")
                         } ?: return@mapNotNull null

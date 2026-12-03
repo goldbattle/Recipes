@@ -23,7 +23,9 @@ yourself.
 - **Cooking history.** Keep a recipe open a while and it asks whether you're cooking it. Each time you cook gets a
   date, a note and photos. Add Photo takes a picture that also lands in your gallery. Sort by recently cooked,
   A–Z or rating.
-- **Search, categories and ratings** across every recipe and ingredient.
+- **Search, categories and ratings** across every recipe and ingredient. New recipes get short, broad categories
+  from their name (Breakfast, Mains, Sides, Soups, Salads, Snacks, Breads, Desserts, Drinks, Sauces), which you can
+  change; categories you've set are never touched.
 - **Backups** are a plain .zip with a folder per recipe: `recipe.json` plus its photos.
 - **Migrate** from Paprika, Mela, Nextcloud Cookbook, or any app that exports schema.org recipe JSON.
 

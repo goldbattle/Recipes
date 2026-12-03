@@ -277,7 +277,7 @@ private fun clip(web: WebView) = web.evaluateJavascript(CLIP_JS) { res ->
     val parsed = parseText(j.optString("text"))
     val title = j.optString("title").split(" - ", " | ", " – ").first().trim()
     discard()
-    Web.draft = parsed.copy(name = if (j.optBoolean("sel") && parsed.name.isNotBlank()) parsed.name else title, sourceUrl = url, source = host(url))
+    Web.draft = withCategories(parsed.copy(name = if (j.optBoolean("sel") && parsed.name.isNotBlank()) parsed.name else title, sourceUrl = url, source = host(url)))
     Web.expanded = true
 }
 
@@ -285,7 +285,7 @@ private fun clip(web: WebView) = web.evaluateJavascript(CLIP_JS) { res ->
 private fun review(web: WebView): Recipe {
     Web.draft?.let { return it }
     val url = web.url.orEmpty()
-    val r = Web.found ?: Recipe(name = web.title.orEmpty(), sourceUrl = url, source = host(url))
+    val r = withCategories(Web.found ?: Recipe(name = web.title.orEmpty(), sourceUrl = url, source = host(url)))
     Web.draft = r
     Web.expanded = true
     App.scope.launch {

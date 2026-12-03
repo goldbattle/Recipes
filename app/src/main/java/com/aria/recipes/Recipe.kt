@@ -441,3 +441,33 @@ fun sameUrl(a: String, b: String): Boolean {
     fun norm(u: String) = u.trim().substringBefore('#').removeSuffix("/").replaceFirst("http://", "https://").replaceFirst("://www.", "://")
     return a.isNotBlank() && norm(a) == norm(b)
 }
+
+// ---------- Categories: short, broad ones guessed from the recipe's name ----------
+
+/** Checked in this order; Mains only when nothing else fits ("Chicken Soup" is a soup, "Pizza Dough" a bread). */
+private val CATEGORY_WORDS = listOf(
+    "Breakfast" to "breakfast, pancake, waffle, french toast, granola, oatmeal, oats, muffin, scone, bagel, omelet, omelette, frittata, quiche, crepe, hash brown, cinnamon roll, porridge",
+    "Breads" to "bread, bagel, naan, biscuit, focaccia, brioche, baguette, sourdough, pizza dough, tortilla, pita, flatbread, loaf, bun, challah, pretzel, dinner roll",
+    "Soups" to "soup, stew, chili, chowder, bisque, broth, ramen, pho, gumbo",
+    "Salads" to "salad, slaw, coleslaw",
+    "Sides" to "side, mashed, fries, pilaf, gratin, stuffing, mac and cheese, potato, roasted vegetables, green bean, asparagus, brussels sprout, broccoli, corn, cornbread",
+    "Snacks" to "snack, appetizer, dip, hummus, guacamole, nachos, popcorn, cracker, bite, trail mix, deviled egg, bruschetta, jerky, takoyaki, spring roll, egg roll, wing",
+    "Desserts" to "dessert, cake, cupcake, cheesecake, cookie, brownie, blondie, pie, tart, frosting, icing, ice cream, gelato, sorbet, pudding, custard, mousse, tiramisu, fudge, toffee, candy, caramel, cobbler, crumble, shortbread, madeleine, macaron, truffle, whipped cream, meringue, donut, doughnut, sundae, biscotti, panna cotta, cannoli, baklava, flan, pavlova, gingerbread, snickerdoodle, springerle, cinnamon roll, bar, babka, curd, frozen yogurt, candied",
+    "Drinks" to "drink, shake, milkshake, smoothie, latte, coffee, tea, lemonade, cocktail, hot chocolate, cocoa, juice, punch, margarita, sangria, chai, horchata, mocktail, mocha, frappuccino",
+    "Sauces" to "sauce, dressing, gravy, mayo, aioli, pesto, salsa, marinade, glaze, rub, spice mix, seasoning, vinaigrette, ketchup, chutney, jam, syrup",
+    "Mains" to "dinner, chicken, beef, pork, steak, salmon, shrimp, fish, tofu, turkey, lamb, pasta, spaghetti, lasagna, noodle, pizza, burger, taco, fajita, curry, casserole, enchilada, meatball, meatloaf, bowl, stir fry, sandwich, burrito, rib, roast, dumpling, risotto, fried rice, sushi, tilapia, cod, halibut, brisket, sausage, bacon, eggplant, paneer, grilled cheese, kabob, kebab",
+).map { (c, words) -> c to words.split(", ") }
+
+/** A few short, broad categories from the recipe's name: "Chocolate Chip Cookies" → Desserts. */
+fun guessCategories(name: String): List<String> {
+    // "Spicy Mayo for Sushi" is a sauce, "Tilapia with Curry Sauce" a main: the dish comes first, if it says anything.
+    name.lowercase().split(" for ", " with ").takeIf { it.size > 1 }?.let { guessCategories(it[0]).ifEmpty { null } }?.let { return it }
+    val plain = java.text.Normalizer.normalize(name.lowercase(), java.text.Normalizer.Form.NFD) // tiramisù → tiramisu
+    val words = " " + plain.replace(Regex("[^a-z]+"), " ").trim() + " "
+    fun has(w: String) = listOf("", "s", "es").any { " $w$it " in words }
+    val found = CATEGORY_WORDS.filter { (_, ws) -> ws.any(::has) }.map { it.first }
+    return (if (found.size > 1) found - "Mains" else found).take(2)
+}
+
+/** Fills in categories for a recipe that has none; ones you've set are never touched. */
+fun withCategories(r: Recipe) = if (r.categories.isNotEmpty()) r else r.copy(categories = guessCategories(r.name))

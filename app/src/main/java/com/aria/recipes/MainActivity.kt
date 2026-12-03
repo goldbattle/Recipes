@@ -136,7 +136,7 @@ fun importText(text: String) {
     if (url != null && text.length - url.length < 200) return importUrl(url)
     if (text.isBlank()) return toast("Nothing to import")
     Nav.tab = Tab.Recipes
-    Nav.draft = parseText(text).copy(original = text.trim())
+    Nav.draft = withCategories(parseText(text).copy(original = text.trim()))
 }
 
 fun importUrl(url: String) {
@@ -152,7 +152,7 @@ fun importUrl(url: String) {
             // Check it over before it's kept: the editor's Cancel throws it away.
             Nav.tab = Tab.Recipes
             Nav.recipe = null
-            Nav.draft = r
+            Nav.draft = withCategories(r)
         }
     }
 }
@@ -162,7 +162,7 @@ fun importImages(ctx: Context, uris: List<Uri>) {
     App.scope.launch {
         val r = runCatching { Store.draftFromImages(ctx, uris) }
         Nav.busy = null
-        r.onSuccess { Nav.tab = Tab.Recipes; Nav.draft = it }.onFailure { toast(it.message ?: "Couldn't read the photos") }
+        r.onSuccess { Nav.tab = Tab.Recipes; Nav.draft = withCategories(it) }.onFailure { toast(it.message ?: "Couldn't read the photos") }
     }
 }
 
