@@ -15,8 +15,8 @@ android {
         applicationId = "com.aria.recipes"
         minSdk = 29
         targetSdk = 36
-        versionCode = 18
-        versionName = "2.7"
+        versionCode = 19
+        versionName = "2.8"
         // The OCR engine is ~11 MB per CPU type: modern phones + the x86_64 emulator only.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
@@ -27,7 +27,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {

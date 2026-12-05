@@ -1,5 +1,13 @@
 package com.aria.recipes
 
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.mutableStateListOf
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -126,6 +134,22 @@ private fun RecipeList() {
     val scan = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) {
         if (it.isNotEmpty()) importImages(ctx, it)
     }
+    // Camera: one picture per page (front and back of a card), then read them all together.
+    val shots = remember { mutableStateListOf<android.net.Uri>() }
+    var askMore by remember { mutableStateOf(false) }
+    val camera = rememberCamera { uri -> if (uri != null) shots += uri; askMore = shots.isNotEmpty() }
+    if (askMore) androidx.compose.material3.AlertDialog(
+        onDismissRequest = {},
+        title = { Text(if (shots.size == 1) "1 page" else "${shots.size} pages") },
+        text = { Text("Is there more, like the back of the card or the next page?") },
+        confirmButton = {
+            androidx.compose.material3.TextButton({ askMore = false; importImages(ctx, shots.toList()); shots.clear() }) {
+                Text("Read Recipe", color = C.tint, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = { androidx.compose.material3.TextButton({ askMore = false; camera() }) { Text("Take Another", color = C.tint) } },
+        containerColor = C.card,
+    )
     val categories by remember { derivedStateOf { Store.recipes.flatMap { it.categories }.distinct().sortedBy { it.lowercase() } } }
     val shown by remember {
         derivedStateOf {
@@ -161,8 +185,10 @@ private fun RecipeList() {
                     fun go(action: () -> Unit) { menu = false; action() }
                     DropdownMenuItem({ Text("New Recipe") }, { go { Nav.draft = Recipe() } },
                         trailingIcon = { Icon(Icons.Filled.Edit, null) })
-                    DropdownMenuItem({ Text("Scan Photos") }, { go { scan.launch(PickVisualMediaRequest(ImageOnly)) } },
+                    DropdownMenuItem({ Text("Scan with Camera") }, { go { shots.clear(); camera() } },
                         trailingIcon = { Icon(Icons.Filled.DocumentScanner, null) })
+                    DropdownMenuItem({ Text("Scan from Photos") }, { go { scan.launch(PickVisualMediaRequest(ImageOnly)) } },
+                        trailingIcon = { Icon(Icons.Filled.PhotoLibrary, null) })
                     DropdownMenuItem({ Text("Paste Text or Link") }, { go { importText(clipboardText(ctx)) } },
                         trailingIcon = { Icon(Icons.Filled.ContentPaste, null) })
                 }
@@ -335,23 +361,32 @@ private fun logCooking(id: String, change: (Cooking) -> Cooking = { it }) {
     Store.save(cur.copy(history = (cur.history.filter { it !== recent } + h).sortedByDescending { it.time }))
 }
 
-/**
- * Camera for today's cooking photo. The picture is saved to DCIM/Camera first, so it shows up in
- * the Gallery like any other, and a copy goes with the recipe.
- */
+/** Camera for today's cooking photo; a copy goes with the recipe. */
 @Composable
 private fun rememberTakePhoto(id: String): () -> Unit {
     val ctx = LocalContext.current
-    var pending by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val uri = pending ?: return@rememberLauncherForActivityResult
-        pending = null
-        if (!ok) { runCatching { ctx.contentResolver.delete(uri, null, null) }; return@rememberLauncherForActivityResult }
-        App.scope.launch {
+    return rememberCamera { uri ->
+        if (uri != null) App.scope.launch {
             runCatching { withContext(Dispatchers.IO) { Store.importPhoto(ctx, uri, Store.dir(id), 1600) } }
                 .onSuccess { name -> logCooking(id) { it.copy(photos = it.photos + name) } }
                 .onFailure { toast("Couldn't add the photo") }
         }
+    }
+}
+
+/**
+ * The camera app. Each picture is saved to DCIM/Camera first, so it shows up in the Gallery like any other;
+ * [onTaken] gets it, or null when no picture was taken.
+ */
+@Composable
+private fun rememberCamera(onTaken: (android.net.Uri?) -> Unit): () -> Unit {
+    val ctx = LocalContext.current
+    var pending by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = pending
+        pending = null
+        if (uri != null && !ok) runCatching { ctx.contentResolver.delete(uri, null, null) }
+        onTaken(uri?.takeIf { ok })
     }
     return {
         val values = android.content.ContentValues().apply {
@@ -608,6 +643,23 @@ private fun Notes(r: Recipe) = Column(Modifier.padding(horizontal = 16.dp)) {
 
 // ---------- Edit ----------
 
+/** The photos a recipe was read from, pinned above the editor: pinch to zoom, tap a page to switch, fold away. */
+@Composable
+private fun ColumnScope.Originals(r: Recipe) {
+    var open by rememberSaveable(r.id) { mutableStateOf(true) }
+    var page by rememberSaveable(r.id) { mutableIntStateOf(0) }
+    val shown = r.photos[page.coerceIn(r.photos.indices)]
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Original", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.padding(end = 8.dp))
+        if (open && r.photos.size > 1) Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            r.photos.forEachIndexed { i, _ -> Chip("Page ${i + 1}", r.photos[i] == shown) { page = i } }
+        } else Spacer(Modifier.weight(1f))
+        Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (open) "Hide photos" else "Show photos", tint = C.secondary,
+            modifier = Modifier.clip(CircleShape).clickable { open = !open }.padding(10.dp))
+    }
+    if (open) ZoomImage(Store.file(r, shown), Modifier.weight(0.8f).fillMaxWidth().background(Color.Black))
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecipeEdit(start: Recipe) {
@@ -636,7 +688,7 @@ private fun RecipeEdit(start: Recipe) {
             Store.save(saved)
             Nav.show(saved)
         }
-    }) {
+    }, top = { if (r.photos.isNotEmpty()) Originals(r) }) {
         item("photo") {
             Box(
                 Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp)).background(C.card)

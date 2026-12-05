@@ -6,6 +6,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.compose.runtime.mutableStateListOf
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
@@ -135,21 +136,33 @@ object Store {
         recipeFromLd(ldJsonBlocks(html), url, ogImage(html))?.let { withPhoto(it) }
     }
 
-    private suspend fun ocr(ctx: Context, f: File): String = suspendCancellableCoroutine { c ->
+    /** Reads a photo on the phone (ML Kit's bundled model: nothing is uploaded). Null if it couldn't be read. */
+    private suspend fun ocr(ctx: Context, f: File): Text? = suspendCancellableCoroutine { c ->
         recognizer.process(InputImage.fromFilePath(ctx, Uri.fromFile(f)))
-            .addOnSuccessListener { c.resume(it.text) }
-            .addOnFailureListener { c.resume("") }
+            .addOnSuccessListener { c.resume(it) }
+            .addOnFailureListener { c.resume(null) }
     }
 
-    /** Photos of a recipe card or screenshots: kept as originals, read on-device, split into a draft. */
+    /** Photos of a recipe card, magazine page or screenshot: kept as originals, read on-device, split into a draft. */
     suspend fun draftFromImages(ctx: Context, uris: List<Uri>): Recipe {
         val draft = Recipe()
         val names = withContext(Dispatchers.IO) {
             uris.mapNotNull { runCatching { importPhoto(ctx, it, dir(draft.id)) }.getOrNull() }
         }
         if (names.isEmpty()) error("Couldn't open the photos")
-        val text = names.map { ocr(ctx, File(dir(draft.id), it)) }.filter { it.isNotBlank() }.joinToString("\n\n")
-        return parseText(cleanOcr(text)).copy(id = draft.id, photo = names.first(), photos = names, original = text)
+        val read = names.mapNotNull { ocr(ctx, File(dir(draft.id), it)) }
+        val pages = read.map { t ->
+            readPage(t.textBlocks.map { b ->
+                b.lines.map { l -> l.elements.mapNotNull { e -> e.boundingBox?.let { OcrLine(e.text, it.left, it.top, it.right, it.bottom, l.confidence) } } }
+            })
+        }
+        val title = pages.firstOrNull { it.title.isNotEmpty() }?.title
+        val text = listOfNotNull(title).plus(pages.map { it.text }).joinToString("\n")
+        val r = parseText(cleanOcr(text))
+        val aside = pages.map { it.aside }.filter { it.isNotBlank() }.joinToString("\n")
+        return r.copy(id = draft.id, photo = names.first(), photos = names,
+            notes = listOf(r.notes, aside).filter { it.isNotBlank() }.joinToString("\n\n"),
+            original = read.joinToString("\n\n") { it.text }.trim())
     }
 
     // ---------- Moving over from other apps ----------

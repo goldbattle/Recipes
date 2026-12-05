@@ -16,8 +16,11 @@ yourself.
   press and hold a picture to use it. Works on print pages too. Built-in ad blocking (can be turned off). It opens on a
   start page with a search, the sites your recipes come from (most recently used first; swipe to hide) and popular sites.
 - **Share anything to the app.** A link is downloaded and parsed; text (a recipe from a family member) is split into
-  ingredients and directions; photos of a recipe card are read with on-device OCR. The original text and photos are
-  kept with the recipe, so nothing is lost to a bad parse.
+  ingredients and directions. The original text and photos are kept with the recipe, so nothing is lost to a bad parse.
+- **Scan a recipe card or magazine page** with the camera (front, back, next page) or from your photos. It's read on
+  the phone, nothing is uploaded, and two-column magazine layouts are read in the right order. The editor keeps the
+  photos pinned above the fields so you can pinch, zoom and flip between pages while you fix anything it misread.
+  Printed recipes work well; handwriting is hit and miss.
 - **Cooking view.** Ingredients and directions on the first screen, swipe between tabs, tap to cross off, the current
   step highlighted, and the screen kept awake. Scale ½× to 4×: every amount in a line scales and is shown bold,
   including conversions like "1 pound (455g)" or "about 3 1/2 cups". Times like "1 hour 35 minutes" start a timer.

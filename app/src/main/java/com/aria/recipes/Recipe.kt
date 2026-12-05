@@ -267,7 +267,7 @@ private val BULLET = Regex("""^\s*[-•*▢◦·]\s*""")
 
 fun looksLikeIngredient(l: String): Boolean {
     if (l.isBlank() || l.length > 80 || STEP_NUM.containsMatchIn(l)) return false
-    if (QTY.containsMatchIn(l)) return true
+    if (QTY.containsMatchIn(l) || MISREAD_AMOUNT.containsMatchIn(l)) return true
     return l.length <= 50 && (BULLET.containsMatchIn(l) || l.contains("to taste", ignoreCase = true))
 }
 
@@ -283,37 +283,68 @@ fun parseText(text: String): Recipe {
     val ing = mutableListOf<String>()
     val dir = mutableListOf<String>()
     val notes = mutableListOf<String>()
+    val nutrition = mutableListOf<String>()
     val intro = mutableListOf<String>()
     var section = 0
+    var stepsBegan = false // a numbered step: from here on it's all directions
     for (l in lines) {
         if (ING_HDR.matches(l)) { section = 1; continue }
         if (DIR_HDR.matches(l)) { section = 2; continue }
         if (NOTE_HDR.matches(l)) { section = 3; continue }
+        // "Serves 4 (serving size: about 1 cup soup and" wraps onto the next line.
+        if (servings.count { it == '(' } > servings.count { it == ')' }) { servings += " $l"; continue }
         val serves = SERVES.matchEntire(l)
         if (serves != null && servings.isEmpty()) { servings = serves.groupValues[1]; continue }
+        if (isNutrition(l)) { nutrition += l; continue }
+        if (nutrition.isNotEmpty() && !headed) { notes += l; continue } // credits and ads after a magazine's nutrition facts
         if (name.isEmpty() && section == 0 && l.isNotEmpty() && l.length <= 80 && !looksLikeIngredient(l)) { name = l; continue }
+        // A wrapped ingredient: "1 3/4 cups broccoli florets, coarsely" / "chopped (about 8 ounces)". Only long
+        // lines wrap, so "2 eggs" / "salt" stay two ingredients.
+        val wrapped = ing.lastOrNull().orEmpty().length >= 20 && dir.isEmpty() && (section == 1 || section == 0 && !headed) &&
+            l.firstOrNull()?.let { it.isLowerCase() || it == '(' } == true && !looksLikeIngredient(l)
+        if (!headed && STEP_NUM.containsMatchIn(l)) stepsBegan = true
         when {
+            wrapped -> ing[ing.lastIndex] += " $l"
             section == 1 -> ing += l
             section == 2 -> dir += l
             section == 3 -> notes += l
             headed -> intro += l
-            l.isNotEmpty() && looksLikeIngredient(l) -> ing += l
+            l.isNotEmpty() && !stepsBegan && looksLikeIngredient(l) -> ing += l
+            ing.isEmpty() && dir.isEmpty() -> intro += l // a magazine's blurb above the ingredients
             else -> dir += l
         }
     }
+    if (!headed && ing.isEmpty()) { dir.addAll(0, intro); intro.clear() } // nothing but steps
     return Recipe(
         name = name.trimEnd(':'),
         description = intro.filter { it.isNotEmpty() }.joinToString(" "),
         ingredients = ing.filter { it.isNotEmpty() }.joinToString("\n") { it.replace(BULLET, "") },
         directions = paragraphs(dir),
         notes = paragraphs(notes),
+        nutrition = nutrition.joinToString(" "),
         servings = servings,
     )
 }
 
+/** "CALORIES 160; FAT 7.4g (sat 4.5g, mono 2.1g)" and its wrapped lines. */
+private fun isNutrition(l: String) =
+    CALORIES.containsMatchIn(l) || GRAMS.findAll(l).count() >= 2
+private val CALORIES = Regex("""(?i)^calories\b\W*\d""")
+private val GRAMS = Regex("""\d(?:\.\d+)?\s?m?g\b""")
+
+// Printed fraction glyphs often come back as "V2" (½), "Va" (¼), "Ve" (⅛), "Ja" (¾); only trusted in front of a measure.
+private const val MEASURE = """(?=(?:cups?|teaspoons?|tablespoons?|tsp|tbsp|pounds?|lbs?|ounces?|oz)\b)"""
+private val OCR_HALF = Regex("""^[VY]\s?2\s+$MEASURE""")
+private val OCR_QUARTER = Regex("""^[VY][aA4]\s+$MEASURE""")
+private val OCR_EIGHTH = Regex("""^[VY][e8]\s+$MEASURE""")
+private val OCR_THREE_QUARTERS = Regex("""^Ja\s+$MEASURE""")
+/** "Ve teaspoon salt": an amount the reader couldn't make out, but a measure right after it. */
+private val MISREAD_AMOUNT = Regex("""^\S{1,3}\s+$MEASURE""", RegexOption.IGNORE_CASE)
+
 /** Fixes spaces OCR tends to drop: "11/2 cups" -> "1 1/2 cups", "Bake1 hour" -> "Bake 1 hour". */
-fun cleanOcr(text: String) = text.lines().joinToString("\n") { l ->
-    l.replace(Regex("""^(\s*\d)([1-7]/[2348])\b""")) { m ->
+fun cleanOcr(text: String) = text.replace('⁄', '/').lines().joinToString("\n") { l ->
+    l.replace(Regex("""^(\s*)/([2348])\s""")) { "${it.groupValues[1]}1/${it.groupValues[2]} " }
+        .replace(OCR_HALF) { "1/2 " }.replace(OCR_QUARTER) { "1/4 " }.replace(OCR_EIGHTH) { "1/8 " }.replace(OCR_THREE_QUARTERS) { "3/4 " }.replace(Regex("""^(\s*\d)([1-7]/[2348])\b""")) { m ->
         val (n, d) = m.groupValues[2].split('/').map { it.toInt() }
         if (n < d) "${m.groupValues[1]} ${m.groupValues[2]}" else m.value
     }.replace(Regex("""([a-zA-Z])(\d)"""), "$1 $2")
@@ -321,6 +352,8 @@ fun cleanOcr(text: String) = text.lines().joinToString("\n") { l ->
 
 /** Joins wrapped lines back into steps: a new step starts after a blank line, a numbered/bulleted line, or a full stop. */
 private fun paragraphs(lines: List<String>): String {
+    // Numbered steps only break at the next number: a sentence can end mid-step at the end of a line.
+    val numbered = lines.any { STEP_NUM.containsMatchIn(it) }
     val out = mutableListOf<String>()
     var cur = ""
     for (l in lines) {
@@ -328,7 +361,7 @@ private fun paragraphs(lines: List<String>): String {
         when {
             l.isBlank() -> { if (cur.isNotEmpty()) out += cur; cur = "" }
             cur.isEmpty() -> cur = s
-            STEP_PREFIX.containsMatchIn(l) || cur.last() in ".!?:)" -> { out += cur; cur = s }
+            STEP_PREFIX.containsMatchIn(l) || !numbered && cur.last() in ".!?:)" -> { out += cur; cur = s }
             else -> cur += " $s"
         }
     }
@@ -489,3 +522,80 @@ private val SAME_AS = mapOf(
 fun withCategories(r: Recipe) =
     if (r.categories.isEmpty()) r.copy(categories = guessCategories(r.name))
     else r.copy(categories = r.categories.map { SAME_AS[it.trim().lowercase()] ?: it }.distinct())
+
+// ---------- Reading a photographed page ----------
+
+/** A line of text read off a photo, where it sat, and how sure the reader was of it (0–1). */
+data class OcrLine(val text: String, val left: Int, val top: Int, val right: Int, val bottom: Int, val confidence: Float = 1f)
+
+/** What was read off one photo: the title (biggest print), the text in reading order, and the rest (page furniture). */
+data class OcrPage(val title: String, val text: String, val aside: String)
+
+/**
+ * Joins the words of one recognised line into pieces, splitting where there's a wide gap or where the line runs on
+ * across the [gutter] between two columns ("1/2 cup chopped carrot   broccoli is tender").
+ */
+fun splitLine(words: List<OcrLine>, gutter: Int? = null): List<OcrLine> {
+    val out = mutableListOf<OcrLine>()
+    for (w in words.sortedBy { it.left }) {
+        val last = out.lastOrNull()
+        val h = maxOf(w.bottom - w.top, 1)
+        val gap = w.left - (last?.right ?: 0)
+        val acrossGutter = gutter != null && last != null && last.right < gutter && w.left >= gutter - h && gap > h / 2
+        if (last != null && gap < h * 3 / 2 && !acrossGutter) out[out.lastIndex] = last.copy(
+            text = last.text + " " + w.text, top = minOf(last.top, w.top), right = maxOf(last.right, w.right), bottom = maxOf(last.bottom, w.bottom))
+        else out += w
+    }
+    return out
+}
+
+/**
+ * Puts the text of a photographed page in reading order; [blocks] are the reader's blocks of lines of words.
+ * Magazines and cookbooks set recipes in columns: where several lines start at the same place right of the middle,
+ * that's a gutter, and lines are cut there. A line that still crosses it (a title, a blurb) is read across, and
+ * between those the left column is read before the right. Blocks in all capitals (running heads, "30 MAGAZINE
+ * MAY 2013", bylines) are moved aside, unless the whole page is in capitals like a typed card. The tallest line is the title.
+ */
+fun readPage(blocks: List<List<List<OcrLine>>>): OcrPage {
+    val words = blocks.flatten().flatten()
+    if (words.isEmpty()) return OcrPage("", "", "")
+    val left = words.minOf { it.left }
+    val right = words.maxOf { it.right }
+    val width = maxOf(right - left, 1)
+    val gutter = blocks.flatten().flatMap { splitLine(it) }.map { it.left }
+        .filter { it > left + width * 3 / 10 && it < left + width * 7 / 10 }
+        .groupBy { (it - left) * 40 / width }.values.maxByOrNull { it.size }?.takeIf { it.size >= 3 }?.min()
+    val bs = blocks.map { b -> b.flatMap { splitLine(it, gutter) } }.filter { it.isNotEmpty() }
+    val all = bs.flatten()
+    val mid = gutter ?: ((left + right) / 2)
+    val slack = width / 20
+    val heights = all.map { it.bottom - it.top }.sorted()
+    val title = all.filter { it.confidence >= 0.6f && it.text.count(Char::isLetter) >= 4 }
+        .maxByOrNull { it.bottom - it.top }
+        ?.takeIf { it.bottom - it.top >= heights[heights.size / 2] * 1.3 }
+    fun caps(b: List<OcrLine>) = b.any { l -> l.text.any(Char::isUpperCase) } && b.none { l -> l.text.any(Char::isLowerCase) }
+    val aside = if (bs.all(::caps)) emptySet() else bs.filter(::caps).flatten().toSet()
+
+    val ordered = mutableListOf<OcrLine>()
+    val l = mutableListOf<OcrLine>()
+    val r = mutableListOf<OcrLine>()
+    fun flush() { ordered += rows(l); ordered += rows(r); l.clear(); r.clear() }
+    for (line in all.filter { it !== title && it !in aside }.sortedBy { it.top }) when {
+        line.left < mid - slack && line.right > mid + slack -> { flush(); ordered += line }
+        (line.left + line.right) / 2 < mid -> l += line
+        else -> r += line
+    }
+    flush()
+    return OcrPage(title?.text.orEmpty(), ordered.joinToString("\n") { it.text },
+        all.filter { it !== title && it in aside }.sortedBy { it.top }.joinToString("\n") { it.text })
+}
+
+/** Pieces of one column that sit on the same row ("1" and "cup diced onion") are put back together, left to right. */
+private fun rows(lines: List<OcrLine>): List<OcrLine> {
+    val out = mutableListOf<MutableList<OcrLine>>()
+    for (x in lines.sortedBy { it.top }) {
+        val row = out.lastOrNull()
+        if (row != null && (x.top + x.bottom) / 2 in row.first().top..row.first().bottom) row += x else out += mutableListOf(x)
+    }
+    return out.map { row -> row.sortedBy { it.left }.reduce { a, b -> a.copy(text = a.text + " " + b.text, right = b.right, bottom = maxOf(a.bottom, b.bottom)) } }
+}

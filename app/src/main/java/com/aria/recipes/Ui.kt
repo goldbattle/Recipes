@@ -11,6 +11,16 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -172,10 +182,13 @@ fun Page(
     onBack: (() -> Unit)? = null,
     backLabel: String = "Back",
     actions: @Composable RowScope.() -> Unit = {},
+    /** Pinned between the bar and the list, like the photos you're typing a recipe from. */
+    top: @Composable ColumnScope.() -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) = Column(Modifier.fillMaxSize().background(C.bg).statusBarsPadding()) {
     NavBar(onBack, backLabel, actions)
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+    top()
+    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
         item("title") {
             Text(title, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = C.label, lineHeight = 39.sp,
                 modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
@@ -354,12 +367,37 @@ fun Thumb(file: File, modifier: Modifier = Modifier, size: Int = 240, scale: Con
 }
 
 @Composable
-fun PhotoOverlay(file: File) = Box(
-    Modifier.fillMaxSize().background(Color.Black).clickable { Nav.photo = null },
-    contentAlignment = Alignment.Center,
-) {
-    Thumb(file, Modifier.fillMaxSize(), size = 2400, scale = ContentScale.Fit)
-    Icon(Icons.Filled.Close, "Close", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp).size(28.dp))
+fun PhotoOverlay(file: File) = Box(Modifier.fillMaxSize().background(Color.Black)) {
+    ZoomImage(file, Modifier.fillMaxSize())
+    Icon(Icons.Filled.Close, "Close", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)
+        .clip(CircleShape).clickable { Nav.photo = null }.padding(8.dp).size(28.dp))
+}
+
+/** A photo you can pinch to zoom and drag around; double-tap zooms in there, or back out. */
+@Composable
+fun ZoomImage(file: File, modifier: Modifier = Modifier) {
+    var scale by remember(file) { mutableFloatStateOf(1f) }
+    var offset by remember(file) { mutableStateOf(Offset.Zero) }
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    fun set(s: Float, o: Offset) {
+        scale = s
+        offset = Offset(o.x.coerceIn(box.width * (1 - s), 0f), o.y.coerceIn(box.height * (1 - s), 0f))
+    }
+    Box(
+        modifier.clipToBounds().onSizeChanged { box = it }
+            .pointerInput(file) { detectTapGestures(onDoubleTap = { c -> if (scale > 1f) set(1f, Offset.Zero) else set(3f, c - c * 3f) }) }
+            .pointerInput(file) {
+                detectTransformGestures { c, pan, zoom, _ ->
+                    val s = (scale * zoom).coerceIn(1f, 8f)
+                    set(s, c - (c - offset) * (s / scale) + pan)
+                }
+            },
+    ) {
+        Thumb(file, Modifier.fillMaxSize().graphicsLayer {
+            scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
+            transformOrigin = TransformOrigin(0f, 0f)
+        }, size = 2400, scale = ContentScale.Fit)
+    }
 }
 
 @Composable

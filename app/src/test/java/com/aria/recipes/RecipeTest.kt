@@ -3,7 +3,6 @@ package com.aria.recipes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class RecipeTest {
     @Test fun scaling() {
@@ -139,25 +138,74 @@ class RecipeTest {
         assertEquals(null, foreignRecipe("""{"hello":1}"""))
     }
 
-    /** Your own Paprika export, if one is lying around in .aria_uploads (skipped otherwise). */
+    /** A .paprikarecipes export: a zip of gzipped JSON recipes. */
     @Test fun paprikaImport() {
-        val f = File("../.aria_uploads").listFiles()?.firstOrNull { it.name.endsWith(".paprikarecipes") } ?: return
+        val zip = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out).use { z ->
+                for (n in listOf("Lentil Soup", "Oat Cookies")) {
+                    z.putNextEntry(java.util.zip.ZipEntry("$n.paprikarecipe"))
+                    val json = """{"uid":"$n","name":"$n","ingredients":"1 cup lentils\n2 cups water","directions":"Simmer.",
+                        "categories":["Main Dishes"],"rating":4,"photo_data":""}"""
+                    z.write(java.io.ByteArrayOutputStream().also { g -> java.util.zip.GZIPOutputStream(g).use { it.write(json.toByteArray()) } }.toByteArray())
+                }
+            }
+        }.toByteArray()
         val all = mutableListOf<Recipe>()
-        var photos = 0
-        f.inputStream().use { readPaprika(it) { j -> all += Recipe.fromJson(j); if (j.str("photo_data").isNotEmpty()) photos++ } }
-        assertEquals(171, all.size)
-        assertTrue(photos >= 168)
-        val tso = all.first { it.name == "The Best General Tso's Chicken" }
-        assertEquals("Main Dishes", tso.categories.single())
-        assertEquals(5, tso.rating)
-        assertTrue(all.all { it.name.isNotBlank() && it.id.isNotBlank() })
-        // Every real ingredient line scales without blowing up.
-        for (r in all) for (l in r.ingredients.lines()) for (f in listOf(0.5, 1.5, 2.0, 3.0)) scaleLine(l, f)
+        readPaprika(zip.inputStream()) { all += Recipe.fromJson(it) }
+        assertEquals(listOf("Lentil Soup", "Oat Cookies"), all.map { it.name })
+        val soup = all[0]
+        assertEquals(4, soup.rating)
+        assertEquals(listOf("Mains"), withCategories(soup).categories)
         // Round trip through our own format
-        assertEquals(tso, Recipe.fromJson(tso.toJson()))
-        val cooked = tso.copy(history = listOf(Cooking(2_000, false, "Christmas", listOf("a.jpg")), Cooking(1_000, true)))
+        assertEquals(soup, Recipe.fromJson(soup.toJson()))
+        val cooked = soup.copy(history = listOf(Cooking(2_000, false, "Birthday", listOf("a.jpg")), Cooking(1_000, true)))
         assertEquals(cooked, Recipe.fromJson(cooked.toJson()))
         assertEquals(2_000L, cooked.cooked)
+    }
+
+    /** A two-column magazine page: title across the top, ingredients then steps on the left, steps on the right. */
+    @Test fun magazinePageOrder() {
+        var y = 0
+        // A block of lines, each line one "word" here.
+        fun col(x: Int, vararg lines: String, h: Int = 30) = lines.map { listOf(OcrLine(it, x, y, x + 400, y + h)).also { y += h + 8 } }
+        val head = col(300, "MONTH IN FOOD")
+        val title = col(100, "Summer Squash Soup", h = 60)
+        y = 200
+        // The reader ran this line on across the gutter into the right column.
+        val ing = listOf(listOf(OcrLine("2 cups vegetable broth", 50, 200, 530, 230), OcrLine("tender. Blend until smooth.", 560, 200, 960, 230))).also { y = 238 } +
+            col(50, "1 1/2 cups yellow squash, coarsely", "chopped (about 6 ounces)", "1/4 teaspoon salt")
+        val step1 = col(50, "1. Combine broth and squash in a", "saucepan; simmer 10 minutes or until")
+        y = 238
+        val right = col(560, "2. Stir in salt. Serve warm.", "SERVES 4 (serving size: about 1", "cup)", "CALORIES 90; FAT 2g (sat 0.5g)", "More soups at home.example")
+        y = 900
+        val foot = col(50, "12 HOME KITCHEN JULY 2020")
+        // ML Kit hands blocks over in no particular order.
+        val page = readPage(listOf(right, foot, ing, title, step1, head))
+        assertEquals("Summer Squash Soup", page.title)
+        assertEquals("MONTH IN FOOD\n12 HOME KITCHEN JULY 2020", page.aside)
+        val r = parseText(cleanOcr(page.title + "\n" + page.text))
+        assertEquals("Summer Squash Soup", r.name)
+        assertEquals("2 cups vegetable broth\n1 1/2 cups yellow squash, coarsely chopped (about 6 ounces)\n1/4 teaspoon salt", r.ingredients)
+        assertEquals(listOf("Combine broth and squash in a saucepan; simmer 10 minutes or until tender. Blend until smooth.",
+            "Stir in salt. Serve warm."), steps(r.directions))
+        assertEquals("4 (serving size: about 1 cup)", r.servings)
+        assertEquals("CALORIES 90; FAT 2g (sat 0.5g)", r.nutrition)
+        assertEquals("More soups at home.example", r.notes)
+        // A typed card in capitals keeps everything, top to bottom.
+        y = 0
+        val card = readPage(listOf(col(40, "OAT BARS", "2 CUPS OATS", "BAKE 20 MINUTES.")))
+        assertEquals("OAT BARS\n2 CUPS OATS\nBAKE 20 MINUTES.", card.text)
+        // Printed fractions misread
+        assertEquals("1/2 cup oil\n1/4 teaspoon salt\n1/8 teaspoon salt\nVa lley", cleanOcr("V2 cup oil\nVa teaspoon salt\nVe teaspoon salt\nVa lley"))
+        assertTrue(looksLikeIngredient("s cup half-and-half")) // an amount too smudged to read is still an ingredient
+    }
+
+    @Test fun magazineText() {
+        val r = parseText("Garden Pasta\nA quick dinner for busy nights.\n2 cups penne\n1 cup peas\nBoil the penne.\nAdd peas.")
+        assertEquals("A quick dinner for busy nights.", r.description)
+        assertEquals("2 cups penne\n1 cup peas", r.ingredients)
+        assertEquals(listOf("Boil the penne.", "Add peas."), steps(r.directions))
+        assertEquals("1/2 cup sugar\n3/4 cup oil", cleanOcr("/2 cup sugar\n3⁄4 cup oil"))
     }
 
     @Test fun categoriesFromName() {
