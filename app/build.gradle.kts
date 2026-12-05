@@ -19,7 +19,10 @@ android {
         versionName = "2.8"
         // The OCR engine is ~11 MB per CPU type: modern phones + the x86_64 emulator only.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    // Ground-truth cases (photos, pages, expected.json) live in the git-ignored e2e/ folder; see tools/e2e.sh.
+    sourceSets["androidTest"].assets.srcDir("../e2e")
 
     buildTypes {
         release {
@@ -49,4 +52,6 @@ dependencies {
     implementation(libs.mlkit.text.recognition)
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303") // android.jar's org.json is a stub on the JVM
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
