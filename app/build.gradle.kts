@@ -15,8 +15,8 @@ android {
         applicationId = "com.aria.recipes"
         minSdk = 29
         targetSdk = 36
-        versionCode = 20
-        versionName = "2.9"
+        versionCode = 21
+        versionName = "3.0"
         // The OCR engine is ~11 MB per CPU type: modern phones + the x86_64 emulator only.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
