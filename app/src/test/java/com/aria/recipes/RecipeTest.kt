@@ -208,6 +208,63 @@ class RecipeTest {
         assertEquals("1/2 cup sugar\n3/4 cup oil", cleanOcr("/2 cup sugar\n3⁄4 cup oil"))
     }
 
+    private fun ink(vararg rows: String) = BooleanArray(rows.size * rows[0].length) { rows[it / rows[0].length][it % rows[0].length] == '#' }
+
+    /** Fraction glyphs the reader can't spell, found in the ink and read back in pieces. */
+    @Test fun printedFractions() {
+        val stacked = arrayOf(
+            "..................",
+            "..###.........##..",
+            "..###........##...",
+            "..###.......##....",
+            "..###......##.....",
+            "..###.....##......",
+            ".........##.......",
+            "........##........",
+            ".......##.........",
+            "......##....###...",
+            ".....##.....###...",
+            "....##......###...",
+            "...##.......###...",
+            "............###...",
+            "..................")
+        val a = findFraction(ink(*stacked), 18, stacked.size)!!
+        assertEquals(listOf(2, 12), listOf(a.num.left, a.den.left))
+        assertEquals("3/4", fractionText(a, "3/4"))
+        assertEquals(null, fractionText(a, "44")) // not a fraction
+        assertEquals(null, fractionText(a, "1")) // doesn't fit the pieces
+        // 1/2 set inline, its thin slash lost by the reader ("12").
+        val inline = arrayOf(
+            "......................",
+            ".###.........##..###..",
+            ".###........##...###..",
+            ".###.......##....###..",
+            ".###......##.....###..",
+            ".###.....##......###..",
+            ".###....##.......###..",
+            ".###...##........###..",
+            ".###..##.........###..",
+            ".###.##..........###..",
+            "......................")
+        val b = findFraction(ink(*inline), 22, inline.size)!!
+        assertEquals("1/2", fractionText(b, "1 / 2"))
+        // A plain digit, and a fraction that's all in the next word, aren't fractions.
+        assertEquals(null, findFraction(ink(".....", ".###.", ".###.", ".###.", ".###.", "....."), 5, 6))
+        assertEquals(null, findFraction(ink(*stacked), 18, stacked.size, end = 2))
+        assertEquals("1 3/4", fractionText(FractionInk(listOf(a.num), a.num, a.den), "134"))
+    }
+
+    /** A typed card's title is in capitals like its running heads, at the top. */
+    @Test fun typedCardTitle() {
+        var y = 0
+        fun line(t: String) = listOf(listOf(OcrLine(t, 40, y, 440, y + 30))).also { y += 38 }
+        val page = readPage(listOf(line("LEMON CAKE"), line("1 c sugar"), line("L/4 c flour"), line("l c milk"), line("Cream butter and sugar. Bake. Serves 6.")))
+        assertEquals("Lemon Cake", page.title)
+        val r = parseText(cleanOcr(page.title + "\n" + page.text))
+        assertEquals("1 c sugar\n1/4 c flour\n1 c milk", r.ingredients)
+        assertEquals("6.", r.servings)
+    }
+
     @Test fun categoriesFromName() {
         assertEquals(listOf("Desserts"), guessCategories("The Chocolate Chip Cookie"))
         assertEquals(listOf("Soups"), guessCategories("Vegetarian French Onion Soup"))

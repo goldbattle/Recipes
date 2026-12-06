@@ -2,6 +2,7 @@ package com.aria.recipes
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.compose.runtime.mutableStateListOf
@@ -143,6 +144,65 @@ object Store {
             .addOnFailureListener { c.resume(null) }
     }
 
+    /** What ML Kit read off a photo, and its blocks → lines → words with printed fractions put right. */
+    suspend fun readPhoto(ctx: Context, f: File): Pair<Text, List<List<List<OcrLine>>>>? {
+        val t = ocr(ctx, f) ?: return null
+        val bmp by lazy { BitmapFactory.decodeFile(f.path) }
+        return t to t.textBlocks.map { b ->
+            b.lines.map { l ->
+                val words = l.elements.mapNotNull { e -> e.boundingBox?.let { OcrLine(e.text, it.left, it.top, it.right, it.bottom, l.confidence) } }
+                val first = words.firstOrNull()
+                val box = l.boundingBox
+                val fixed = if (first != null && box != null && AMOUNT_LIKE.matches(first.text) && !READ_FINE.matches(first.text)) runCatching { readFraction(bmp, first, box) }.getOrNull() else null
+                if (fixed == null) words else listOf(first!!.copy(text = fixed)) + words.drop(1)
+            }
+        }
+    }
+
+    // "4", "14", "V2", "Ja", "8": what a printed amount with a fraction glyph comes back as.
+    private val AMOUNT_LIKE = Regex("""[0-9VYJ/][0-9a-zA-Z/]{0,2}""")
+    private val READ_FINE = Regex("""\d/\d""")
+
+    /** Looks at the ink of a line's leading amount: a stacked fraction there is redrawn full size and read again. */
+    private suspend fun readFraction(bmp: Bitmap, first: OcrLine, line: android.graphics.Rect): String? {
+        val h = line.height()
+        val x0 = (minOf(line.left, first.left) - h).coerceAtLeast(0) // the reader can miss the numerator and slash: look left
+        val y0 = (line.top - h / 4).coerceAtLeast(0)
+        val w = (first.right + h / 3).coerceAtMost(bmp.width) - x0
+        val ch = (line.bottom + h / 4).coerceAtMost(bmp.height) - y0
+        if (w <= 0 || ch <= 0) return null
+        val rgb = IntArray(w * ch).also { bmp.getPixels(it, 0, w, x0, y0, w, ch) }
+        val gray = rgb.map { (android.graphics.Color.red(it) * 299 + android.graphics.Color.green(it) * 587 + android.graphics.Color.blue(it) * 114) / 1000 }
+        val sorted = gray.sorted()
+        val lo = sorted[sorted.size / 50]; val hi = sorted[sorted.size * 49 / 50]
+        if (hi - lo < 60) return null
+        val ink = BooleanArray(gray.size) { gray[it] < (lo + hi) / 2 }
+        val a = findFraction(ink, w, ch, first.left - x0, first.right - x0) ?: return null
+        // Redraw: each digit full height, black on white, "1 3/4" with a drawn slash.
+        val d = 80
+        fun glyph(b: Blob): Bitmap {
+            val bw = b.right - b.left; val bh = b.bottom - b.top
+            val px = IntArray(bw * bh) { android.graphics.Color.WHITE }
+            for (p in b.pixels) px[(p / w - b.top) * bw + (p % w - b.left)] = android.graphics.Color.BLACK
+            return Bitmap.createScaledBitmap(Bitmap.createBitmap(px, bw, bh, Bitmap.Config.ARGB_8888), maxOf(1, bw * d / bh), d, true)
+        }
+        val gap = d / 5
+        val pieces = (a.whole + a.num + a.den).map(::glyph)
+        val out = Bitmap.createBitmap(pieces.sumOf { it.width + gap } + d * 3, d * 3, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out).apply { drawColor(android.graphics.Color.WHITE) }
+        val pen = android.graphics.Paint().apply { strokeWidth = d / 9f; color = android.graphics.Color.BLACK }
+        var x = d.toFloat()
+        pieces.forEachIndexed { i, g ->
+            if (i == a.whole.size && i > 0) x += d / 2f
+            if (i == a.whole.size + 1) { c.drawLine(x, d * 2f, x + d / 2f, d.toFloat(), pen); x += d / 2f + gap }
+            c.drawBitmap(g, x, d.toFloat(), null); x += g.width + gap
+        }
+        val read = suspendCancellableCoroutine { k ->
+            recognizer.process(InputImage.fromBitmap(out, 0)).addOnSuccessListener { k.resume(it.text) }.addOnFailureListener { k.resume("") }
+        }
+        return fractionText(a, read)
+    }
+
     /** Photos of a recipe card, magazine page or screenshot: kept as originals, read on-device, split into a draft. */
     suspend fun draftFromImages(ctx: Context, uris: List<Uri>): Recipe {
         val draft = Recipe()
@@ -150,19 +210,9 @@ object Store {
             uris.mapNotNull { runCatching { importPhoto(ctx, it, dir(draft.id)) }.getOrNull() }
         }
         if (names.isEmpty()) error("Couldn't open the photos")
-        val read = names.mapNotNull { ocr(ctx, File(dir(draft.id), it)) }
-        val pages = read.map { t ->
-            readPage(t.textBlocks.map { b ->
-                b.lines.map { l -> l.elements.mapNotNull { e -> e.boundingBox?.let { OcrLine(e.text, it.left, it.top, it.right, it.bottom, l.confidence) } } }
-            })
-        }
-        val title = pages.firstOrNull { it.title.isNotEmpty() }?.title
-        val text = listOfNotNull(title).plus(pages.map { it.text }).joinToString("\n")
-        val r = parseText(cleanOcr(text))
-        val aside = pages.map { it.aside }.filter { it.isNotBlank() }.joinToString("\n")
-        return r.copy(id = draft.id, photo = names.first(), photos = names,
-            notes = listOf(r.notes, aside).filter { it.isNotBlank() }.joinToString("\n\n"),
-            original = read.joinToString("\n\n") { it.text }.trim())
+        val read = names.mapNotNull { readPhoto(ctx, File(dir(draft.id), it)) }
+        return recipeFromOcr(read.map { it.second }).copy(id = draft.id, photo = names.first(), photos = names,
+            original = read.joinToString("\n\n") { it.first.text }.trim())
     }
 
     // ---------- Moving over from other apps ----------

@@ -341,9 +341,13 @@ private val OCR_THREE_QUARTERS = Regex("""^Ja\s+$MEASURE""")
 /** "Ve teaspoon salt": an amount the reader couldn't make out, but a measure right after it. */
 private val MISREAD_AMOUNT = Regex("""^\S{1,3}\s+$MEASURE""", RegexOption.IGNORE_CASE)
 
+/** "over soup. Yield: 4 servings (serving": a magazine runs the yield on after the last step. */
+private val YIELD_MID_LINE = Regex("""(?<=[.!?])\s+(?=(?:Yield|Serves|Makes)\b)""")
+
 /** Fixes spaces OCR tends to drop: "11/2 cups" -> "1 1/2 cups", "Bake1 hour" -> "Bake 1 hour". */
-fun cleanOcr(text: String) = text.replace('⁄', '/').lines().joinToString("\n") { l ->
-    l.replace(Regex("""^(\s*)/([2348])\s""")) { "${it.groupValues[1]}1/${it.groupValues[2]} " }
+fun cleanOcr(text: String) = text.replace('⁄', '/').replace(YIELD_MID_LINE, "\n").lines().joinToString("\n") { l ->
+    l.replace(Regex("""^(\s*)[lLI|]?/([2348])\s""")) { "${it.groupValues[1]}1/${it.groupValues[2]} " }
+        .replace(Regex("""^(\s*)[lI|](?=\s+(?:[cCtT]\.?\s|$MEASURE))""")) { "${it.groupValues[1]}1" } // "l c milk"
         .replace(OCR_HALF) { "1/2 " }.replace(OCR_QUARTER) { "1/4 " }.replace(OCR_EIGHTH) { "1/8 " }.replace(OCR_THREE_QUARTERS) { "3/4 " }.replace(Regex("""^(\s*\d)([1-7]/[2348])\b""")) { m ->
         val (n, d) = m.groupValues[2].split('/').map { it.toInt() }
         if (n < d) "${m.groupValues[1]} ${m.groupValues[2]}" else m.value
@@ -556,7 +560,18 @@ fun splitLine(words: List<OcrLine>, gutter: Int? = null): List<OcrLine> {
  * between those the left column is read before the right. Blocks in all capitals (running heads, "30 MAGAZINE
  * MAY 2013", bylines) are moved aside, unless the whole page is in capitals like a typed card. The tallest line is the title.
  */
-fun readPage(blocks: List<List<List<OcrLine>>>): OcrPage {
+fun readPage(read: List<List<List<OcrLine>>>): OcrPage {
+    // The reader sometimes returns a piece of a line twice (a lone "1/4" over "1/4 teaspoon pepper"), and specks
+    // at the page's edge as a letter.
+    val lines = read.flatten().filter { it.isNotEmpty() }
+    fun box(l: List<OcrLine>) = intArrayOf(l.minOf { it.left }, l.minOf { it.top }, l.maxOf { it.right }, l.maxOf { it.bottom })
+    fun inside(a: IntArray, b: IntArray): Boolean {
+        val w = minOf(a[2], b[2]) - maxOf(a[0], b[0]); val h = minOf(a[3], b[3]) - maxOf(a[1], b[1])
+        return w > 0 && h > 0 && w.toLong() * h >= 0.8 * (a[2] - a[0]).toLong() * (a[3] - a[1])
+    }
+    val twice = lines.filter { l -> lines.any { m -> m !== l && m.size > l.size && inside(box(l), box(m)) } }
+    val blocks = read.map { b -> b.filter { l -> l.isNotEmpty() && twice.none { it === l } } }
+        .filter { b -> b.flatten().sumOf { w -> w.text.count(Char::isLetterOrDigit) } > 1 || b.flatten().any { w -> w.text.any(Char::isDigit) } }
     val words = blocks.flatten().flatten()
     if (words.isEmpty()) return OcrPage("", "", "")
     val left = words.minOf { it.left }
@@ -570,11 +585,14 @@ fun readPage(blocks: List<List<List<OcrLine>>>): OcrPage {
     val mid = gutter ?: ((left + right) / 2)
     val slack = width / 20
     val heights = all.map { it.bottom - it.top }.sorted()
+    fun caps(b: List<OcrLine>) = b.sumOf { l -> l.text.count(Char::isUpperCase) }.let { up -> up > 0 && up >= 8 * b.sumOf { l -> l.text.count(Char::isLowerCase) } } // "26 CoOKING LIGHT"
+    val aside = if (bs.all(::caps)) emptySet() else bs.filter(::caps).flatten().toSet()
+    // The biggest print, or else (a typed card) a short line in capitals at the top: "POUND CAKE", not "BY DAVID BONOM".
     val title = all.filter { it.confidence >= 0.6f && it.text.count(Char::isLetter) >= 4 }
         .maxByOrNull { it.bottom - it.top }
         ?.takeIf { it.bottom - it.top >= heights[heights.size / 2] * 1.3 }
-    fun caps(b: List<OcrLine>) = b.any { l -> l.text.any(Char::isUpperCase) } && b.none { l -> l.text.any(Char::isLowerCase) }
-    val aside = if (bs.all(::caps)) emptySet() else bs.filter(::caps).flatten().toSet()
+        ?: aside.filter { l -> l.text.none(Char::isDigit) && l.text.count(Char::isLetter) >= 4 && l.text.split(' ').size <= 5 && !l.text.startsWith("BY ") }
+            .minByOrNull { it.top }?.takeIf { it.top < all.minOf { l -> l.top } + (all.maxOf { l -> l.bottom } - all.minOf { l -> l.top }) / 4 }
 
     val ordered = mutableListOf<OcrLine>()
     val l = mutableListOf<OcrLine>()
@@ -586,8 +604,96 @@ fun readPage(blocks: List<List<List<OcrLine>>>): OcrPage {
         else -> r += line
     }
     flush()
-    return OcrPage(title?.text.orEmpty(), ordered.joinToString("\n") { it.text },
+    val name = title?.text.orEmpty().let { t -> if (t.any(Char::isLowerCase)) t else t.lowercase().split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) } }
+    return OcrPage(name, ordered.joinToString("\n") { it.text },
         all.filter { it !== title && it in aside }.sortedBy { it.top }.joinToString("\n") { it.text })
+}
+
+/** One blob of ink in a crop: its box and its pixels (indexes into the crop). */
+class Blob(val left: Int, val top: Int, val right: Int, val bottom: Int, val pixels: IntArray) {
+    val height get() = bottom - top
+}
+
+/** A printed amount's ink in pieces: the whole number's digits, then the fraction's numerator and denominator. */
+class FractionInk(val whole: List<Blob>, val num: Blob, val den: Blob)
+
+/**
+ * Printed fractions are often outside what the reader knows: a ¾ glyph (a small digit up, a slash, a small digit
+ * down) comes back as one of its parts ("4", "V4", "Ja"), and a typeset 1⁄2 loses its thin slash ("12"). This finds
+ * one in the ink: [ink] is a [w]×[h] crop around a line's leading amount, true where dark, and [start]..[end] is
+ * where the reader put that word: the denominator is always in it, and blobs right of it are the next word.
+ * Null if there's no fraction.
+ */
+fun findFraction(ink: BooleanArray, w: Int, h: Int, start: Int = 0, end: Int = w): FractionInk? {
+    val seen = BooleanArray(ink.size)
+    val blobs = mutableListOf<Blob>()
+    val px = IntArray(ink.size)
+    for (first in ink.indices) {
+        if (!ink[first] || seen[first]) continue
+        var n = 0; var i = 0
+        px[n++] = first; seen[first] = true
+        while (i < n) {
+            val p = px[i++]; val x = p % w; val y = p / w
+            for ((dx, dy) in NEIGHBOURS) { // 4-connected: a digit just touching the slash corner to corner stays apart
+                val nx = x + dx; val ny = y + dy
+                if (nx in 0 until w && ny in 0 until h && ink[ny * w + nx] && !seen[ny * w + nx]) { seen[ny * w + nx] = true; px[n++] = ny * w + nx }
+            }
+        }
+        val mine = px.copyOf(n)
+        blobs += Blob(mine.minOf { it % w }, mine.minOf { it / w }, mine.maxOf { it % w } + 1, mine.maxOf { it / w } + 1, mine)
+    }
+    // Cut-off neighbours (touching the crop's edge) and the next word aren't part of the amount.
+    val inside = blobs.filter { it.left > 0 && it.top > 0 && it.right < w && it.bottom < h && it.left < end }
+    val tall = inside.maxOfOrNull { it.height } ?: return null
+    val parts = inside.filter { it.height >= tall * 0.3 && it.pixels.size >= tall * tall / 40 }.sortedBy { it.left }
+    val top = parts.minOf { it.top }; val bottom = parts.maxOf { it.bottom }
+
+    // Stacked: each digit well short of the full height, one up and one down; the slash and whole numbers run
+    // (nearly) the full height. One digit over one: the leftmost piece up and the rightmost down (a thin slash can
+    // break into bits between). A numerator (1, 3, 5, 7) stands taller than wide; a dot (an address-bar icon) doesn't.
+    val small = parts.filter { it.height < (bottom - top) * 0.75 }
+    val mid = (top + bottom) / 2
+    val num = small.filter { (it.top + it.bottom) / 2 < mid }.minByOrNull { it.left }?.takeIf { it.height > (it.right - it.left) * 1.1 }
+    val den = small.filter { (it.top + it.bottom) / 2 >= mid }.maxByOrNull { it.right }
+    if (num != null && den != null && den.right > start && num.left < den.left && num.bottom <= den.top + den.height / 3)
+        return FractionInk(parts.filter { it !in small && it.right <= num.left }, num, den)
+
+    // Inline: digit, slash, digit, all full height. The slash is a thin stroke leaning right.
+    fun lean(b: Blob): Double {
+        val midY = (b.top + b.bottom) / 2
+        val (up, down) = b.pixels.partition { it / w < midY }
+        return if (up.isEmpty() || down.isEmpty()) 0.0 else (up.map { it % w }.average() - down.map { it % w }.average()) / b.height
+    }
+    fun thin(b: Blob) = b.pixels.size <= 0.25 * (b.right - b.left) * b.height
+    val slash = parts.firstOrNull { it.height >= (bottom - top) * 0.7 && lean(it) >= 0.1 && thin(it) } ?: return null
+    val centre = (slash.left + slash.right) / 2
+    val n = parts.lastOrNull { it !== slash && (it.left + it.right) / 2 < centre } ?: return null
+    val d = parts.firstOrNull { it !== slash && (it.left + it.right) / 2 > centre } ?: return null
+    // Both digits are full height and in one piece: part of a broken one (faded type) would be misread.
+    fun broken(b: Blob) = inside.any { it !== b && it !== slash && it.pixels.size >= 6 && it.left < b.right && it.right > b.left }
+    if (d.right <= start || minOf(n.height, d.height) < (bottom - top) * 0.6 || broken(n) || broken(d)) return null
+    return FractionInk(parts.filter { it.right <= n.left }, n, d)
+}
+
+private val NEIGHBOURS = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
+
+/** The digits read off a redrawn [FractionInk] ("134" → "1 3/4"); null unless they fit its pieces and make a fraction. */
+fun fractionText(a: FractionInk, read: String): String? {
+    val d = read.filter(Char::isDigit)
+    if (d.length != a.whole.size + 2) return null
+    val n = d[a.whole.size].digitToInt()
+    val v = d.last().digitToInt()
+    if (n == 0 || n >= v) return null
+    return listOf(d.take(a.whole.size), "$n/$v").filter { it.isNotEmpty() }.joinToString(" ")
+}
+
+/** A draft from what was read off each photo (blocks of lines of words): the first page's title, then every page's text. */
+fun recipeFromOcr(pages: List<List<List<List<OcrLine>>>>): Recipe {
+    val read = pages.map(::readPage)
+    val title = read.firstOrNull { it.title.isNotEmpty() }?.title
+    val r = parseText(cleanOcr(listOfNotNull(title).plus(read.map { it.text }).joinToString("\n")))
+    val aside = read.map { it.aside }.filter { it.isNotBlank() }.joinToString("\n")
+    return r.copy(notes = listOf(r.notes, aside).filter { it.isNotBlank() }.joinToString("\n\n"))
 }
 
 /** Pieces of one column that sit on the same row ("1" and "cup diced onion") are put back together, left to right. */
