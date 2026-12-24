@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -223,7 +224,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         Box(Modifier.fillMaxSize().background(C.bg)) {
-            Column(Modifier.fillMaxSize()) {
+            // Edge-to-edge: the window doesn't shrink for the keyboard, so every screen ends above it here.
+            Column(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f)) {
                     when (Nav.tab) {
                         Tab.Recipes -> RecipesTab()

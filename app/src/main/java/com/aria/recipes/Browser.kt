@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -322,6 +325,7 @@ private fun selection(web: WebView, use: (String) -> Unit) = web.evaluateJavascr
 
 private fun lines(s: String) = s.lines().map { it.trim().trimStart('•', '-', '*', '▢', '☐').trim() }.filter { it.isNotEmpty() }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BrowserScreen(web: WebView) {
     LaunchedEffect(Nav.browse) {
@@ -356,7 +360,8 @@ fun BrowserScreen(web: WebView) {
         }
         AndroidView({ web.also { (it.parent as? ViewGroup)?.removeView(it) } }, Modifier.weight(1f).fillMaxWidth())
         val draft = Web.draft
-        if (draft != null) Review(web, draft, if (Web.expanded) Modifier.weight(1.25f) else Modifier)
+        // Typing in the review: give it most of what the keyboard leaves, the page keeps a strip.
+        if (draft != null) Review(web, draft, if (Web.expanded) Modifier.weight(if (WindowInsets.isImeVisible) 3f else 1.25f) else Modifier)
         else {
             // Bottom bar only once the page has a recipe.
             val found = Web.found
