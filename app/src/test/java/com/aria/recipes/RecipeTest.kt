@@ -197,6 +197,7 @@ class RecipeTest {
         assertEquals("OAT BARS\n2 CUPS OATS\nBAKE 20 MINUTES.", card.text)
         // Printed fractions misread
         assertEquals("1/2 cup oil\n1/4 teaspoon salt\n1/8 teaspoon salt\nVa lley", cleanOcr("V2 cup oil\nVa teaspoon salt\nVe teaspoon salt\nVa lley"))
+        assertEquals("1/4 cup cocoa", cleanOcr("V 4 cup cocoa"))
         assertTrue(looksLikeIngredient("s cup half-and-half")) // an amount too smudged to read is still an ingredient
     }
 

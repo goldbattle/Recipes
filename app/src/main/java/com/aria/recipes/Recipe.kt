@@ -335,7 +335,7 @@ private val GRAMS = Regex("""\d(?:\.\d+)?\s?m?g\b""")
 // Printed fraction glyphs often come back as "V2" (½), "Va" (¼), "Ve" (⅛), "Ja" (¾); only trusted in front of a measure.
 private const val MEASURE = """(?=(?:cups?|teaspoons?|tablespoons?|tsp|tbsp|pounds?|lbs?|ounces?|oz)\b)"""
 private val OCR_HALF = Regex("""^[VY]\s?2\s+$MEASURE""")
-private val OCR_QUARTER = Regex("""^[VY][aA4]\s+$MEASURE""")
+private val OCR_QUARTER = Regex("""^[VY]\s?[aA4]\s+$MEASURE""")
 private val OCR_EIGHTH = Regex("""^[VY][e8]\s+$MEASURE""")
 private val OCR_THREE_QUARTERS = Regex("""^Ja\s+$MEASURE""")
 /** "Ve teaspoon salt": an amount the reader couldn't make out, but a measure right after it. */
