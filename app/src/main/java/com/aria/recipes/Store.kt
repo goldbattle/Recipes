@@ -203,6 +203,23 @@ object Store {
         return fractionText(a, read)
     }
 
+    /** A page shot from above often comes out sideways (the phone can't tell which way is up when it's flat). ML Kit
+     *  still finds the lines and says how they're turned: rotate the photo upright, in place, so the layout reads. */
+    private suspend fun straighten(ctx: Context, f: File) {
+        repeat(2) { // a second pass when the first turn went the wrong way round
+            val angles = ocr(ctx, f)?.textBlocks?.flatMap { b -> b.lines.map { it.angle } }.orEmpty().sorted()
+            if (angles.size < 3) return
+            val turn = Math.round(angles[angles.size / 2] / 90f) * 90
+            if (turn % 360 == 0) return
+            withContext(Dispatchers.IO) {
+                val b = BitmapFactory.decodeFile(f.path) ?: return@withContext
+                val m = android.graphics.Matrix().apply { postRotate(turn.toFloat()) }
+                val r = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
+                f.outputStream().use { r.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            }
+        }
+    }
+
     /** Photos of a recipe card, magazine page or screenshot: kept as originals, read on-device, split into a draft. */
     suspend fun draftFromImages(ctx: Context, uris: List<Uri>): Recipe {
         val draft = Recipe()
@@ -210,6 +227,7 @@ object Store {
             uris.mapNotNull { runCatching { importPhoto(ctx, it, dir(draft.id)) }.getOrNull() }
         }
         if (names.isEmpty()) error("Couldn't open the photos")
+        names.forEach { straighten(ctx, File(dir(draft.id), it)) }
         val read = names.mapNotNull { readPhoto(ctx, File(dir(draft.id), it)) }
         return recipeFromOcr(read.map { it.second }).copy(id = draft.id, photo = names.first(), photos = names,
             original = read.joinToString("\n\n") { it.first.text }.trim())
