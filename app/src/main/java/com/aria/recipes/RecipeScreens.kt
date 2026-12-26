@@ -667,6 +667,7 @@ private fun RecipeEdit(start: Recipe) {
     var r by remember(start.id) { mutableStateOf(start) }
     var cats by remember(start.id) { mutableStateOf(start.categories.joinToString(", ")) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var cropping by remember { mutableStateOf<String?>(null) } // a photo of this recipe, to crop into its main photo
     val isNew = Store[start.id] == null
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) App.scope.launch {
@@ -686,6 +687,7 @@ private fun RecipeEdit(start: Recipe) {
         TextAction("Save", bold = true) {
             val saved = r.copy(name = r.name.trim().ifBlank { "Untitled Recipe" }, categories = catList())
             Store.save(saved)
+            Store.cleanup(saved.id) // a photo replaced or cropped
             Nav.show(saved)
         }
     }, top = { if (r.photos.isNotEmpty()) Originals(r) }) {
@@ -700,6 +702,9 @@ private fun RecipeEdit(start: Recipe) {
                     Text("Change Photo", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).clip(RoundedCornerShape(8.dp))
                             .background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 5.dp))
+                    Text("Crop", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.45f)).clickable { cropping = r.photo }.padding(horizontal = 10.dp, vertical = 5.dp))
                 } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Filled.AddPhotoAlternate, null, tint = C.tint, modifier = Modifier.size(30.dp))
                     Text("Add Photo", color = C.tint, fontSize = 15.sp)
@@ -764,7 +769,7 @@ private fun RecipeEdit(start: Recipe) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(r.photos, key = { it }) { n ->
                     Box {
-                        Thumb(Store.file(r, n), Modifier.size(110.dp, 140.dp).clip(RoundedCornerShape(12.dp)))
+                        Thumb(Store.file(r, n), Modifier.size(110.dp, 140.dp).clip(RoundedCornerShape(12.dp)).clickable { cropping = n })
                         Icon(Icons.Filled.Cancel, "Remove", tint = Color.White,
                             modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(26.dp).clickable { r = r.copy(photos = r.photos - n) })
                     }
@@ -783,11 +788,20 @@ private fun RecipeEdit(start: Recipe) {
             if (r.original.isNotBlank()) Group(Modifier.padding(top = 10.dp)) {
                 Text(r.original, fontSize = 15.sp, lineHeight = 21.sp, color = C.secondary, modifier = Modifier.padding(16.dp))
             }
-            Footnote("Photos and text exactly as you received them, like a recipe card from Grandma. Kept with the recipe for good.")
+            Footnote("Photos and text exactly as you received them, like a recipe card from Grandma. Kept with the recipe for good. Tap one to crop part of it into the recipe's photo.")
         }
         if (!isNew) item("delete") {
             Spacer(Modifier.height(28.dp))
             Group { Cell("Delete Recipe", color = C.red) { confirmDelete = true } }
+        }
+    }
+    cropping?.let { n ->
+        CropDialog(Store.file(r, n), { cropping = null }) { box ->
+            cropping = null
+            App.scope.launch {
+                runCatching { withContext(Dispatchers.IO) { Store.crop(Store.file(r, n), box) } }
+                    .onSuccess { r = r.copy(photo = it) }.onFailure { toast("Couldn't crop that photo") }
+            }
         }
     }
     if (confirmDelete) ConfirmDialog("Delete “${r.name}”?", "Delete", "The recipe and its photos are removed.", { confirmDelete = false }) {

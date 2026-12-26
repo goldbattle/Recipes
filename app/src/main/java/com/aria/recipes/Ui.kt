@@ -1,6 +1,17 @@
 package com.aria.recipes
 
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import android.util.LruCache
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
@@ -399,6 +410,57 @@ fun ZoomImage(file: File, modifier: Modifier = Modifier) {
         }, size = 2400, scale = ContentScale.Fit)
     }
 }
+
+/** Full screen: drag the box, or its corners, over [file]; [onCrop] gets the box as fractions of the photo. */
+@Composable
+fun CropDialog(file: File, onDismiss: () -> Unit, onCrop: (android.graphics.RectF) -> Unit) =
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val photo = remember(file) {
+            BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(file.path, it) }
+                .let { Size(it.outWidth.coerceAtLeast(1).toFloat(), it.outHeight.coerceAtLeast(1).toFloat()) }
+        }
+        var box by remember(file) { mutableStateOf(Rect(0.1f, 0.1f, 0.9f, 0.9f)) }
+        var area by remember { mutableStateOf(IntSize.Zero) }
+        val s = minOf(area.width / photo.width, area.height / photo.height)
+        val img = Rect(Offset((area.width - photo.width * s) / 2, (area.height - photo.height * s) / 2), Size(photo.width * s, photo.height * s))
+        fun onScreen() = Rect(img.left + box.left * img.width, img.top + box.top * img.height, img.left + box.right * img.width, img.top + box.bottom * img.height)
+        Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextAction("Cancel", color = Color.White, onClick = onDismiss)
+                Spacer(Modifier.weight(1f))
+                TextAction("Use", bold = true) { onCrop(android.graphics.RectF(box.left, box.top, box.right, box.bottom)) }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp).onSizeChanged { area = it }.pointerInput(img) {
+                var grab = -1 // corner 0..3 (TL, TR, BL, BR), 4 moves the whole box
+                val min = 0.05f
+                detectDragGestures(onDragStart = { p ->
+                    val px = onScreen()
+                    val near = listOf(px.topLeft, px.topRight, px.bottomLeft, px.bottomRight).withIndex().minBy { (it.value - p).getDistance() }
+                    grab = if ((near.value - p).getDistance() < 40.dp.toPx()) near.index else if (px.contains(p)) 4 else -1
+                }) { change, d ->
+                    change.consume()
+                    val dx = d.x / img.width; val dy = d.y / img.height
+                    val b = box
+                    box = when (grab) {
+                        0 -> b.copy(left = (b.left + dx).coerceIn(0f, b.right - min), top = (b.top + dy).coerceIn(0f, b.bottom - min))
+                        1 -> b.copy(right = (b.right + dx).coerceIn(b.left + min, 1f), top = (b.top + dy).coerceIn(0f, b.bottom - min))
+                        2 -> b.copy(left = (b.left + dx).coerceIn(0f, b.right - min), bottom = (b.bottom + dy).coerceIn(b.top + min, 1f))
+                        3 -> b.copy(right = (b.right + dx).coerceIn(b.left + min, 1f), bottom = (b.bottom + dy).coerceIn(b.top + min, 1f))
+                        4 -> b.translate(dx.coerceIn(-b.left, 1 - b.right), dy.coerceIn(-b.top, 1 - b.bottom))
+                        else -> b
+                    }
+                }
+            }) {
+                Thumb(file, Modifier.fillMaxSize(), size = 1600, scale = ContentScale.Fit)
+                Canvas(Modifier.fillMaxSize()) {
+                    val px = onScreen()
+                    drawPath(Path().apply { fillType = PathFillType.EvenOdd; addRect(img); addRect(px) }, Color.Black.copy(alpha = 0.6f))
+                    drawRect(Color.White, px.topLeft, px.size, style = Stroke(2.dp.toPx()))
+                    listOf(px.topLeft, px.topRight, px.bottomLeft, px.bottomRight).forEach { drawCircle(Color.White, 7.dp.toPx(), it) }
+                }
+            }
+        }
+    }
 
 @Composable
 fun ConfirmDialog(title: String, action: String, text: String? = null, onDismiss: () -> Unit, onConfirm: () -> Unit) =

@@ -110,6 +110,16 @@ object Store {
     fun importPhoto(ctx: Context, uri: Uri, into: File, maxEdge: Int = 2400) =
         writePhoto(decode(ImageDecoder.createSource(ctx.contentResolver, uri), maxEdge), into, maxEdge)
 
+    /** The part of [src] inside [box] (fractions of its width and height) as a new photo in the same folder. Off the main thread. */
+    fun crop(src: File, box: android.graphics.RectF): String {
+        val bmp = decode(ImageDecoder.createSource(src), 4000)
+        val x = (box.left * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+        val y = (box.top * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+        val w = (box.width() * bmp.width).toInt().coerceIn(1, bmp.width - x)
+        val h = (box.height() * bmp.height).toInt().coerceIn(1, bmp.height - y)
+        return writePhoto(Bitmap.createBitmap(bmp, x, y, w, h), src.parentFile!!, 1600)
+    }
+
     /** Downloads a web picture into [into], returning its file name. */
     fun download(url: String, into: File) =
         writePhoto(decode(ImageDecoder.createSource(ByteBuffer.wrap(fetch(url).use { it.readBytes() })), 1600), into, 1600)
