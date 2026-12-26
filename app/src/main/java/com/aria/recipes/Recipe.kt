@@ -285,6 +285,8 @@ fun parseText(text: String): Recipe {
     val notes = mutableListOf<String>()
     val nutrition = mutableListOf<String>()
     val intro = mutableListOf<String>()
+    val times = mutableMapOf<String, String>()
+    val meta = mutableListOf<String>()
     var section = 0
     var stepsBegan = false // a numbered step: from here on it's all directions
     for (l in lines) {
@@ -295,6 +297,9 @@ fun parseText(text: String): Recipe {
         if (servings.count { it == '(' } > servings.count { it == ')' }) { servings += " $l"; continue }
         val serves = SERVES.matchEntire(l)
         if (serves != null && servings.isEmpty()) { servings = serves.groupValues[1]; continue }
+        val time = TIME_LINE.matchEntire(l)
+        if (time != null) { times.putIfAbsent(time.groupValues[1].lowercase(), time.groupValues[2]); continue }
+        if (META_LINE.containsMatchIn(l)) { meta += l; continue }
         if (isNutrition(l)) { nutrition += l; continue }
         if (nutrition.isNotEmpty() && !headed) { notes += l; continue } // credits and ads after a magazine's nutrition facts
         if (name.isEmpty() && section == 0 && l.isNotEmpty() && l.length <= 80 && !looksLikeIngredient(l)) { name = l; continue }
@@ -320,11 +325,17 @@ fun parseText(text: String): Recipe {
         description = intro.filter { it.isNotEmpty() }.joinToString(" "),
         ingredients = ing.filter { it.isNotEmpty() }.joinToString("\n") { it.replace(BULLET, "") },
         directions = paragraphs(dir),
-        notes = paragraphs(notes),
+        notes = listOf(paragraphs(notes), meta.joinToString("\n")).filter { it.isNotEmpty() }.joinToString("\n\n"),
         nutrition = nutrition.joinToString(" "),
         servings = servings,
+        prepTime = times["prep"].orEmpty(), cookTime = times["cook"].orEmpty(), totalTime = times["total"].orEmpty(),
     )
 }
+
+/** "Prep Time 5 minutes", "Cook: 2 hours": a recipe card's details box. */
+private val TIME_LINE = Regex("""^(Prep|Cook|Total|PREP|COOK|TOTAL)(?:\s+(?:[Tt]ime|TIME)\s*:?|\s*:)\s*(\d.*(?:min|hour|hr|MIN|HOUR|HR).*)$""")
+/** "Course Beverages", "Author Brandie Skibinski": details worth keeping, not part of the method. */
+private val META_LINE = Regex("""(?i)^(?:course|cuisine|author|keywords?)\b\s*:?\s*\S""")
 
 /** "CALORIES 160; FAT 7.4g (sat 4.5g, mono 2.1g)" and its wrapped lines. */
 private fun isNutrition(l: String) =
@@ -334,10 +345,10 @@ private val GRAMS = Regex("""\d(?:\.\d+)?\s?m?g\b""")
 
 // Printed fraction glyphs often come back as "V2" (½), "Va" (¼), "Ve" (⅛), "Ja" (¾); only trusted in front of a measure.
 private const val MEASURE = """(?=(?:cups?|teaspoons?|tablespoons?|tsp|tbsp|pounds?|lbs?|ounces?|oz)\b)"""
-private val OCR_HALF = Regex("""^[VY]\s?2\s+$MEASURE""")
-private val OCR_QUARTER = Regex("""^[VY]\s?[aA4]\s+$MEASURE""")
-private val OCR_EIGHTH = Regex("""^[VY][e8]\s+$MEASURE""")
-private val OCR_THREE_QUARTERS = Regex("""^Ja\s+$MEASURE""")
+private val OCR_HALF = Regex("""^(?:[•▢◦·]\s*)?[VY]\s?2\s+$MEASURE""")
+private val OCR_QUARTER = Regex("""^(?:[•▢◦·]\s*)?[VY]\s?[aA4]\s+$MEASURE""")
+private val OCR_EIGHTH = Regex("""^(?:[•▢◦·]\s*)?[VY][e8]\s+$MEASURE""")
+private val OCR_THREE_QUARTERS = Regex("""^(?:[•▢◦·]\s*)?Ja\s+$MEASURE""")
 /** "Ve teaspoon salt": an amount the reader couldn't make out, but a measure right after it. */
 private val MISREAD_AMOUNT = Regex("""^\S{1,3}\s+$MEASURE""", RegexOption.IGNORE_CASE)
 
@@ -581,14 +592,14 @@ fun readPage(read: List<List<List<OcrLine>>>): OcrPage {
         .filter { it > left + width * 3 / 10 && it < left + width * 7 / 10 }
         .groupBy { (it - left) * 40 / width }.values.maxByOrNull { it.size }?.takeIf { it.size >= 3 }?.min()
     val bs = blocks.map { b -> b.flatMap { splitLine(it, gutter) } }.filter { it.isNotEmpty() }
-    val all = bs.flatten()
+    val all = labelled(bs.flatten())
     val mid = gutter ?: ((left + right) / 2)
     val slack = width / 20
     val heights = all.map { it.bottom - it.top }.sorted()
     fun caps(b: List<OcrLine>) = b.sumOf { l -> l.text.count(Char::isUpperCase) }.let { up -> up > 0 && up >= 8 * b.sumOf { l -> l.text.count(Char::isLowerCase) } } // "26 CoOKING LIGHT"
     val aside = if (bs.all(::caps)) emptySet() else bs.filter(::caps).flatten().toSet()
     // The biggest print, or else (a typed card) a short line in capitals at the top: "POUND CAKE", not "BY DAVID BONOM".
-    val title = all.filter { it.confidence >= 0.6f && it.text.count(Char::isLetter) >= 4 }
+    val title = all.filter { it.confidence >= 0.6f && it.text.count(Char::isLetter) >= 4 && it.text.length <= 60 && !STEP_NUM.containsMatchIn(it.text) }
         .maxByOrNull { it.bottom - it.top }
         ?.takeIf { it.bottom - it.top >= heights[heights.size / 2] * 1.3 }
         ?: aside.filter { l -> l.text.none(Char::isDigit) && l.text.count(Char::isLetter) >= 4 && l.text.split(' ').size <= 5 && !l.text.startsWith("BY ") }
@@ -694,6 +705,29 @@ fun recipeFromOcr(pages: List<List<List<List<OcrLine>>>>): Recipe {
     val r = parseText(cleanOcr(listOfNotNull(title).plus(read.map { it.text }).joinToString("\n")))
     val aside = read.map { it.aside }.filter { it.isNotBlank() }.joinToString("\n")
     return r.copy(notes = listOf(r.notes, aside).filter { it.isNotBlank() }.joinToString("\n\n"))
+}
+
+/**
+ * A details box ("Course" … "Beverages", "Prep Time" … "5 minutes") sets each label and its value apart on one row,
+ * often far enough to look like two columns. A short label with no digits and a short value right of it on the
+ * same row become one line.
+ */
+private val LABEL = Regex("""[A-Z][a-z]+(?: [A-Z]?[a-z]+){0,2}""") // "Prep Time", "Cuisine"
+private fun labelled(lines: List<OcrLine>): List<OcrLine> {
+    fun short(l: OcrLine, n: Int) = l.text.split(' ').size <= n && l.text.length <= 30
+    val used = mutableSetOf<OcrLine>()
+    val out = mutableListOf<OcrLine>()
+    for (a in lines.sortedBy { it.left }) {
+        if (a in used) continue
+        val h = a.bottom - a.top
+        val b = if (!LABEL.matches(a.text) || listOf(ING_HDR, DIR_HDR, NOTE_HDR).any { it.matches(a.text) }) null
+            else lines.filter { it !in used && it !== a && it.left > a.right && short(it, 4) && it.text.first().isLowerCase().not() &&
+                kotlin.math.abs((it.top + it.bottom) - (a.top + a.bottom)) < h }.minByOrNull { it.left }
+        if (b == null) { out += a; continue }
+        used += b
+        out += a.copy(text = a.text + " " + b.text, right = b.right, top = minOf(a.top, b.top), bottom = maxOf(a.bottom, b.bottom))
+    }
+    return out
 }
 
 /** Pieces of one column that sit on the same row ("1" and "cup diced onion") are put back together, left to right. */

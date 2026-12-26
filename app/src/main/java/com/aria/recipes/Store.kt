@@ -151,16 +151,18 @@ object Store {
         return t to t.textBlocks.map { b ->
             b.lines.map { l ->
                 val words = l.elements.mapNotNull { e -> e.boundingBox?.let { OcrLine(e.text, it.left, it.top, it.right, it.bottom, l.confidence) } }
-                val first = words.firstOrNull()
+                val at = words.indexOfFirst { it.text !in BULLETS } // "• ¼ cup": the amount is after the bullet
+                val first = words.getOrNull(at)
                 val box = l.boundingBox
                 val fixed = if (first != null && box != null && AMOUNT_LIKE.matches(first.text) && !READ_FINE.matches(first.text)) runCatching { readFraction(bmp, first, box) }.getOrNull() else null
-                if (fixed == null) words else listOf(first!!.copy(text = fixed)) + words.drop(1)
+                if (fixed == null) words else words.toMutableList().also { it[at] = first!!.copy(text = fixed) }
             }
         }
     }
 
     // "4", "14", "V2", "Ja", "8": what a printed amount with a fraction glyph comes back as.
     private val AMOUNT_LIKE = Regex("""[0-9VYJ/][0-9a-zA-Z/]{0,2}""")
+    private val BULLETS = setOf("•", "▢", "◦", "·", "*", "-")
     private val READ_FINE = Regex("""\d/\d""")
 
     /** Looks at the ink of a line's leading amount: a stacked fraction there is redrawn full size and read again. */
@@ -205,7 +207,7 @@ object Store {
 
     /** A page shot from above often comes out sideways (the phone can't tell which way is up when it's flat). ML Kit
      *  still finds the lines and says how they're turned: rotate the photo upright, in place, so the layout reads. */
-    private suspend fun straighten(ctx: Context, f: File) {
+    suspend fun straighten(ctx: Context, f: File) {
         repeat(2) { // a second pass when the first turn went the wrong way round
             val angles = ocr(ctx, f)?.textBlocks?.flatMap { b -> b.lines.map { it.angle } }.orEmpty().sorted()
             if (angles.size < 3) return

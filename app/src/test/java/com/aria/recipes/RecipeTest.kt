@@ -266,6 +266,26 @@ class RecipeTest {
         assertEquals("6.", r.servings)
     }
 
+    /** A printout's details box: labels and values far apart on each row, beside a second pair of columns. */
+    @Test fun detailsBox() {
+        fun w(t: String, x: Int, y: Int, h: Int = 30) = listOf(OcrLine(t, x, y, x + t.length * 14, y + h))
+        val page = listOf(
+            listOf(w("Cocoa Mugs", 600, 0, 60)),
+            listOf(w("Prep Time", 40, 100)), listOf(w("5 minutes", 300, 100)), listOf(w("Course", 600, 100)), listOf(w("Drinks", 900, 100)),
+            listOf(w("Cook Time", 40, 140)), listOf(w("2 hours", 300, 140)), listOf(w("Author", 600, 140)), listOf(w("Sam Cook", 900, 140)),
+            listOf(w("Ingredients", 40, 200)), listOf(w("• V4 cup cocoa", 40, 240)), listOf(w("2 cups milk", 40, 280)),
+            listOf(w("Instructions", 40, 340)),
+            listOf(w("1. Warm the milk and cook 2 minutes, stirring now and then until it steams.", 40, 380)),
+            listOf(w("2. Whisk in the cocoa and pour into mugs and top with marshmallows.", 40, 420, 45)), // slanted: a tall box
+        )
+        val r = recipeFromOcr(listOf(page))
+        assertEquals("Cocoa Mugs", r.name)
+        assertEquals("1/4 cup cocoa\n2 cups milk", r.ingredients)
+        assertEquals("5 minutes" to "2 hours", r.prepTime to r.cookTime)
+        assertEquals("Course Drinks\nAuthor Sam Cook", r.notes)
+        assertEquals(2, r.directions.split("\n\n").size)
+    }
+
     @Test fun categoriesFromName() {
         assertEquals(listOf("Desserts"), guessCategories("The Chocolate Chip Cookie"))
         assertEquals(listOf("Soups"), guessCategories("Vegetarian French Onion Soup"))

@@ -30,6 +30,7 @@ class OcrDumpTest {
             for (f in images) {
                 val src = File(app.cacheDir, "e2e-$f").also { o -> test.assets.open("$case/$f").use { i -> o.outputStream().use { i.copyTo(it) } } }
                 val name = Store.importPhoto(app, android.net.Uri.fromFile(src), app.cacheDir)
+                Store.straighten(app, File(app.cacheDir, name))
                 val blocks = Store.readPhoto(app, File(app.cacheDir, name))?.second ?: continue
                 pages.put(JSONArray(blocks.map { b -> JSONArray(b.map { l -> JSONArray(l.map { w ->
                     JSONObject().put("t", w.text).put("l", w.left).put("tp", w.top).put("r", w.right).put("b", w.bottom).put("c", w.confidence.toDouble())
