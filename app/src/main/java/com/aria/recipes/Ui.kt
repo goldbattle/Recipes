@@ -413,13 +413,13 @@ fun ZoomImage(file: File, modifier: Modifier = Modifier) {
 
 /** Full screen: drag the box, or its corners, over [file]; [onCrop] gets the box as fractions of the photo. */
 @Composable
-fun CropDialog(file: File, onDismiss: () -> Unit, onCrop: (android.graphics.RectF) -> Unit) =
+fun CropDialog(file: File, start: List<Float>, onDismiss: () -> Unit, onCrop: (android.graphics.RectF) -> Unit) =
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val photo = remember(file) {
             BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(file.path, it) }
                 .let { Size(it.outWidth.coerceAtLeast(1).toFloat(), it.outHeight.coerceAtLeast(1).toFloat()) }
         }
-        var box by remember(file) { mutableStateOf(Rect(0.1f, 0.1f, 0.9f, 0.9f)) }
+        var box by remember(file) { mutableStateOf(if (start.size == 4) Rect(start[0], start[1], start[2], start[3]) else Rect(0.1f, 0.1f, 0.9f, 0.9f)) }
         var area by remember { mutableStateOf(IntSize.Zero) }
         val s = minOf(area.width / photo.width, area.height / photo.height)
         val img = Rect(Offset((area.width - photo.width * s) / 2, (area.height - photo.height * s) / 2), Size(photo.width * s, photo.height * s))
@@ -427,6 +427,8 @@ fun CropDialog(file: File, onDismiss: () -> Unit, onCrop: (android.graphics.Rect
         Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextAction("Cancel", color = Color.White, onClick = onDismiss)
+                Spacer(Modifier.weight(1f))
+                TextAction("Whole Photo", color = Color.White) { box = Rect(0f, 0f, 1f, 1f) }
                 Spacer(Modifier.weight(1f))
                 TextAction("Use", bold = true) { onCrop(android.graphics.RectF(box.left, box.top, box.right, box.bottom)) }
             }

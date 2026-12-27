@@ -35,6 +35,9 @@ data class Recipe(
     val rating: Int = 0,
     /** File name of the main photo inside the recipe's folder, "" for none. */
     val photo: String = "",
+    /** When [photo] was cropped: the whole picture it came from, and the box (left, top, right, bottom, 0..1), so a re-crop can widen it again. */
+    val photoSource: String = "",
+    val photoBox: List<Float> = emptyList(),
     /** Originals kept exactly as received (a photographed recipe card, a screenshot). */
     val photos: List<String> = emptyList(),
     /** Text exactly as it was shared or read off the photos, so nothing is lost to a bad parse. */
@@ -51,6 +54,7 @@ data class Recipe(
         .put("prep_time", prepTime).put("cook_time", cookTime).put("total_time", totalTime)
         .put("source", source).put("source_url", sourceUrl).put("categories", JSONArray(categories))
         .put("rating", rating).put("photo", photo)
+        .apply { if (photoSource.isNotEmpty()) put("photo_source", photoSource).put("photo_box", JSONArray(photoBox.map { it.toDouble() })) }
         .put("photos", JSONArray(photos.map { JSONObject().put("filename", it).put("name", it) }))
         .put("original", original).put("image_url", imageUrl).put("created", created)
         .put("cook_history", JSONArray(history.map {
@@ -76,6 +80,9 @@ data class Recipe(
             categories = strings(j.opt("categories")).filter { it.isNotBlank() },
             rating = j.optInt("rating").coerceIn(0, 5),
             photo = j.str("photo").takeIf { SAFE_FILE.matches(it) }.orEmpty(),
+            photoSource = j.str("photo_source").takeIf { SAFE_FILE.matches(it) }.orEmpty(),
+            photoBox = j.optJSONArray("photo_box")?.let { a -> (0 until a.length()).map { a.optDouble(it).toFloat().coerceIn(0f, 1f) } }
+                ?.takeIf { it.size == 4 && it[0] < it[2] && it[1] < it[3] }.orEmpty(),
             photos = j.optJSONArray("photos")?.let { a ->
                 (0 until a.length()).mapNotNull { a.optJSONObject(it)?.str("filename")?.takeIf { n -> SAFE_FILE.matches(n) } }
             }.orEmpty(),
@@ -263,6 +270,7 @@ private val NOTE_HDR = Regex("""(?i)^(notes?|tips?)\s*:?$""")
 private val SERVES = Regex("""(?i)^(?:serves|servings|yield|yields|makes)\b\s*:?\s*(.+)$""")
 private val STEP_NUM = Regex("""(?i)^\s*(?:\d+[.)]\s|step\s*\d)""")
 private val STEP_PREFIX = Regex("""(?i)^\s*(?:[-•*▢◦·]|\d+[.)]|step\s*\d+[:.]?)\s*""")
+private val INLINE_ING = Regex("""(?i)^ingredients?\s*:\s*(.+,.+)$""")
 private val BULLET = Regex("""^\s*[-•*▢◦·]\s*""")
 
 fun looksLikeIngredient(l: String): Boolean {
@@ -277,7 +285,7 @@ fun looksLikeIngredient(l: String): Boolean {
  */
 fun parseText(text: String): Recipe {
     val lines = text.lines().map { it.trim() }
-    val headed = lines.any { ING_HDR.matches(it) } || lines.any { DIR_HDR.matches(it) }
+    val headed = lines.any { ING_HDR.matches(it) || INLINE_ING.matches(it) || DIR_HDR.matches(it) }
     var name = ""
     var servings = ""
     val ing = mutableListOf<String>()
@@ -289,7 +297,20 @@ fun parseText(text: String): Recipe {
     val meta = mutableListOf<String>()
     var section = 0
     var stepsBegan = false // a numbered step: from here on it's all directions
-    for (l in lines) {
+    var listed = false // inside "Ingredients: salt, onion, garlic," running over several lines
+    var before = 0
+    val lastStep = lines.indexOfLast { STEP_NUM.containsMatchIn(it) }
+    for ((i, l) in lines.withIndex()) {
+        val inline = INLINE_ING.matchEntire(l)
+        if (inline != null || listed) {
+            val list = inline?.groupValues?.get(1) ?: l
+            if (inline != null) before = section
+            val (items, rest) = list.split(Regex("""\.\s+"""), limit = 2).let { it[0] to it.getOrNull(1) }
+            ing += items.split(',').map { it.trim().trimEnd('.') }.filter { it.isNotEmpty() }
+            listed = list.trimEnd().endsWith(",")
+            if (!listed) { section = before; rest?.let { if (section == 3) notes += it } }
+            continue
+        }
         if (ING_HDR.matches(l)) { section = 1; continue }
         if (DIR_HDR.matches(l)) { section = 2; continue }
         if (NOTE_HDR.matches(l)) { section = 3; continue }
@@ -308,6 +329,10 @@ fun parseText(text: String): Recipe {
         val wrapped = ing.lastOrNull().orEmpty().length >= 20 && dir.isEmpty() && (section == 1 || section == 0 && !headed) &&
             l.firstOrNull()?.let { it.isLowerCase() || it == '(' } == true && !looksLikeIngredient(l)
         if (!headed && STEP_NUM.containsMatchIn(l)) stepsBegan = true
+        // Numbered steps with no "Directions" heading over them; past the last one, after a blank line, the rest
+        // is notes: a label's warnings, a video's links.
+        if (headed && section < 2 && STEP_NUM.containsMatchIn(l)) section = 2
+        if (section == 2 && i > lastStep && lastStep >= 0 && dir.lastOrNull()?.isEmpty() == true && l.isNotEmpty()) section = 3
         when {
             wrapped -> ing[ing.lastIndex] += " $l"
             section == 1 -> ing += l
@@ -344,7 +369,7 @@ private val CALORIES = Regex("""(?i)^calories\b\W*\d""")
 private val GRAMS = Regex("""\d(?:\.\d+)?\s?m?g\b""")
 
 // Printed fraction glyphs often come back as "V2" (½), "Va" (¼), "Ve" (⅛), "Ja" (¾); only trusted in front of a measure.
-private const val MEASURE = """(?=(?:cups?|teaspoons?|tablespoons?|tsp|tbsp|pounds?|lbs?|ounces?|oz)\b)"""
+private const val MEASURE = """(?=(?:cups?|teaspoons?|tablespoons?|tsp|tbsp|pounds?|lbs?|ounces?|oz|quarts?|pints?)\b)"""
 private val OCR_HALF = Regex("""^(?:[•▢◦·]\s*)?[VY]\s?2\s+$MEASURE""")
 private val OCR_QUARTER = Regex("""^(?:[•▢◦·]\s*)?[VY]\s?[aA4]\s+$MEASURE""")
 private val OCR_EIGHTH = Regex("""^(?:[•▢◦·]\s*)?[VY][e8]\s+$MEASURE""")
@@ -359,6 +384,7 @@ private val YIELD_MID_LINE = Regex("""(?<=[.!?])\s+(?=(?:Yield|Serves|Makes)\b)"
 fun cleanOcr(text: String) = text.replace('⁄', '/').replace(YIELD_MID_LINE, "\n").lines().joinToString("\n") { l ->
     l.replace(Regex("""^(\s*)[lLI|]?/([2348])\s""")) { "${it.groupValues[1]}1/${it.groupValues[2]} " }
         .replace(Regex("""^(\s*)[lI|](?=\s+(?:[cCtT]\.?\s|$MEASURE))""")) { "${it.groupValues[1]}1" } // "l c milk"
+        .replace(Regex("""(?<=\s)l(?=\s+$MEASURE)"""), "1") // "makes approximately l quart"
         .replace(OCR_HALF) { "1/2 " }.replace(OCR_QUARTER) { "1/4 " }.replace(OCR_EIGHTH) { "1/8 " }.replace(OCR_THREE_QUARTERS) { "3/4 " }.replace(Regex("""^(\s*\d)([1-7]/[2348])\b""")) { m ->
         val (n, d) = m.groupValues[2].split('/').map { it.toInt() }
         if (n < d) "${m.groupValues[1]} ${m.groupValues[2]}" else m.value
@@ -615,8 +641,24 @@ fun readPage(read: List<List<List<OcrLine>>>): OcrPage {
         else -> r += line
     }
     flush()
+    // A numbered list set with a hanging indent ("1) Cut off…" / "   5% acidity…") ends at the first line that's
+    // back at the numbers' margin without a number: a blank line there, so what follows isn't read as the last step.
+    var margin: Int? = null
+    var hung = false
+    val text = mutableListOf<String>()
+    for (x in ordered) {
+        val h = x.bottom - x.top
+        val m = margin
+        when {
+            STEP_NUM.containsMatchIn(x.text) -> margin = x.left
+            m == null -> {}
+            x.left > m + h / 2 -> hung = true
+            hung -> { text += ""; margin = null; hung = false }
+        }
+        text += x.text
+    }
     val name = title?.text.orEmpty().let { t -> if (t.any(Char::isLowerCase)) t else t.lowercase().split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) } }
-    return OcrPage(name, ordered.joinToString("\n") { it.text },
+    return OcrPage(name, text.joinToString("\n"),
         all.filter { it !== title && it in aside }.sortedBy { it.top }.joinToString("\n") { it.text })
 }
 
@@ -720,9 +762,11 @@ private fun labelled(lines: List<OcrLine>): List<OcrLine> {
     for (a in lines.sortedBy { it.left }) {
         if (a in used) continue
         val h = a.bottom - a.top
-        val b = if (!LABEL.matches(a.text) || listOf(ING_HDR, DIR_HDR, NOTE_HDR).any { it.matches(a.text) }) null
-            else lines.filter { it !in used && it !== a && it.left > a.right && short(it, 4) && it.text.first().isLowerCase().not() &&
-                kotlin.math.abs((it.top + it.bottom) - (a.top + a.bottom)) < h }.minByOrNull { it.left }
+        fun beside(it: OcrLine) = it !in used && it !== a && it.left > a.right - h / 2 && // a slanted photo overlaps them a little
+            kotlin.math.abs((it.top + it.bottom) - (a.top + a.bottom)) < h
+        val b = if (ING_HDR.matches(a.text) && a.text.endsWith(":")) lines.filter { beside(it) && it.text.count { c -> c == ',' } >= 2 }.minByOrNull { it.left } // "Ingredients:" beside its list
+            else if (!LABEL.matches(a.text) || listOf(ING_HDR, DIR_HDR, NOTE_HDR).any { it.matches(a.text) }) null
+            else lines.filter { beside(it) && short(it, 4) && it.text.first().isLowerCase().not() }.minByOrNull { it.left }
         if (b == null) { out += a; continue }
         used += b
         out += a.copy(text = a.text + " " + b.text, right = b.right, top = minOf(a.top, b.top), bottom = maxOf(a.bottom, b.bottom))

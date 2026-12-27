@@ -85,7 +85,7 @@ object Store {
     /** Drops photos a recipe no longer uses, or the whole folder of a draft that was never saved. */
     fun cleanup(id: String) {
         val r = get(id) ?: return run { dir(id).deleteRecursively() }
-        dir(id).listFiles()?.forEach { if (it.name != "recipe.json" && it.name != r.photo && it.name !in r.photos &&
+        dir(id).listFiles()?.forEach { if (it.name != "recipe.json" && it.name != r.photo && it.name != r.photoSource && it.name !in r.photos &&
             r.history.none { h -> it.name in h.photos }) it.delete() }
     }
 
@@ -331,7 +331,7 @@ object Store {
                 zip.putNextEntry(ZipEntry("$folder/recipe.json"))
                 zip.write(r.toJson().toString(2).toByteArray())
                 zip.closeEntry()
-                for (f in (listOf(r.photo) + r.photos + r.history.flatMap { it.photos }).filter { it.isNotEmpty() }.distinct().map { file(r, it) }) {
+                for (f in (listOf(r.photo, r.photoSource) + r.photos + r.history.flatMap { it.photos }).filter { it.isNotEmpty() }.distinct().map { file(r, it) }) {
                     if (!f.exists()) continue
                     zip.putNextEntry(ZipEntry("$folder/${f.name}"))
                     f.inputStream().use { it.copyTo(zip) }
@@ -369,6 +369,7 @@ object Store {
                     fun has(n: String) = File(dest, n).exists()
                     r.copy(
                         photo = r.photo.takeIf(::has).orEmpty(),
+                        photoSource = r.photoSource.takeIf(::has).orEmpty(),
                         photos = r.photos.filter(::has),
                         history = r.history.map { h -> h.copy(photos = h.photos.filter(::has)) },
                     ).also(::write)

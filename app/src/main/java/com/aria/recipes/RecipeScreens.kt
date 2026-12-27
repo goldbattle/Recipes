@@ -672,7 +672,7 @@ private fun RecipeEdit(start: Recipe) {
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) App.scope.launch {
             runCatching { withContext(Dispatchers.IO) { Store.importPhoto(ctx, uri, Store.dir(r.id), 1600) } }
-                .onSuccess { r = r.copy(photo = it) }.onFailure { toast("Couldn't open that photo") }
+                .onSuccess { r = r.copy(photo = it, photoSource = "", photoBox = emptyList()) }.onFailure { toast("Couldn't open that photo") }
         }
     }
     val addOriginals = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
@@ -704,7 +704,7 @@ private fun RecipeEdit(start: Recipe) {
                             .background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 5.dp))
                     Text("Crop", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.45f)).clickable { cropping = r.photo }.padding(horizontal = 10.dp, vertical = 5.dp))
+                            .background(Color.Black.copy(alpha = 0.45f)).clickable { cropping = r.photoSource.ifEmpty { r.photo } }.padding(horizontal = 10.dp, vertical = 5.dp))
                 } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Filled.AddPhotoAlternate, null, tint = C.tint, modifier = Modifier.size(30.dp))
                     Text("Add Photo", color = C.tint, fontSize = 15.sp)
@@ -796,11 +796,13 @@ private fun RecipeEdit(start: Recipe) {
         }
     }
     cropping?.let { n ->
-        CropDialog(Store.file(r, n), { cropping = null }) { box ->
+        CropDialog(Store.file(r, n), if (n == r.photoSource) r.photoBox else emptyList(), { cropping = null }) { box ->
             cropping = null
             App.scope.launch {
-                runCatching { withContext(Dispatchers.IO) { Store.crop(Store.file(r, n), box) } }
-                    .onSuccess { r = r.copy(photo = it) }.onFailure { toast("Couldn't crop that photo") }
+                // The whole picture is kept as the source, so cropping again starts from all of it.
+                runCatching { withContext(Dispatchers.IO) { if (box.width() >= 0.999f && box.height() >= 0.999f) n else Store.crop(Store.file(r, n), box) } }
+                    .onSuccess { r = if (it == n) r.copy(photo = n, photoSource = "", photoBox = emptyList())
+                        else r.copy(photo = it, photoSource = n, photoBox = listOf(box.left, box.top, box.right, box.bottom)) }.onFailure { toast("Couldn't crop that photo") }
             }
         }
     }

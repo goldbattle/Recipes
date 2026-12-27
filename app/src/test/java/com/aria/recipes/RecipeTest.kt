@@ -161,6 +161,8 @@ class RecipeTest {
         val cooked = soup.copy(history = listOf(Cooking(2_000, false, "Birthday", listOf("a.jpg")), Cooking(1_000, true)))
         assertEquals(cooked, Recipe.fromJson(cooked.toJson()))
         assertEquals(2_000L, cooked.cooked)
+        val cropped = soup.copy(photo = "c.jpg", photoSource = "page.jpg", photoBox = listOf(0.25f, 0.5f, 0.75f, 1f))
+        assertEquals(cropped, Recipe.fromJson(cropped.toJson()))
     }
 
     /** A two-column magazine page: title across the top, ingredients then steps on the left, steps on the right. */
@@ -267,6 +269,24 @@ class RecipeTest {
     }
 
     /** A printout's details box: labels and values far apart on each row, beside a second pair of columns. */
+    /** A packet's label: an inline ingredient list over two lines, numbered steps, then small print. */
+    @Test fun labelText() {
+        val r = parseText("""
+            Spice Kit
+            1) Add 1 cup vinegar to the bag.
+            2) Fill with cucumbers. Makes about l quart.
+            3) Chill for 3 days.
+
+            Keep refrigerated.
+            Ingredients: Sea Salt, Dill Seed,
+            Garlic Bits, Cane Sugar. Allergen Alert Low
+        """.trimIndent().let(::cleanOcr))
+        assertEquals("Sea Salt\nDill Seed\nGarlic Bits\nCane Sugar", r.ingredients)
+        assertEquals(3, steps(r.directions).size)
+        assertEquals("about 1 quart.", r.servings)
+        assertEquals("Keep refrigerated.\n\nAllergen Alert Low", r.notes)
+    }
+
     @Test fun detailsBox() {
         fun w(t: String, x: Int, y: Int, h: Int = 30) = listOf(OcrLine(t, x, y, x + t.length * 14, y + h))
         val page = listOf(
