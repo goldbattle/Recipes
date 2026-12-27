@@ -355,7 +355,10 @@ fun Stars(rating: Int, size: Dp = 13.dp, onRate: ((Int) -> Unit)? = null) = Row(
 
 // ---------- Images ----------
 
-private val thumbs = LruCache<String, ImageBitmap>(400)
+/** Sized by memory: one full-screen photo is ~17 MB, a list thumbnail ~0.2 MB. */
+private val thumbs = object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+    override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+}
 
 /** Async, cached, downsampled image from a local file. */
 @Composable

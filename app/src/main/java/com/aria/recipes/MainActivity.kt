@@ -329,7 +329,7 @@ private fun SettingsScreen() {
             }
             Footnote(
                 "A backup is a .zip with a folder per recipe: recipe.json plus its photos, originals and cooking-history pictures. " +
-                    "Restoring replaces those recipes here and leaves any others alone; it never duplicates.",
+                    "Restoring a backup replaces those recipes here and leaves any others alone, so restoring twice doesn't duplicate them.",
             )
             SectionHeader("Migrate")
             Group {
@@ -353,7 +353,7 @@ private fun SettingsScreen() {
             SectionHeader("Adding recipes")
             Group {
                 Text(
-                    "• Browser tab: open any recipe page, tap Save Recipe when it lights up.\n" +
+                    "• Browser tab: open any recipe page, tap Review Recipe when it lights up.\n" +
                         "• From any app: Share a link, a text message, or photos of a recipe card to Recipes.\n" +
                         "• Recipes › + : scan photos, paste text, or type one in.",
                     fontSize = 15.sp, color = C.label, lineHeight = 21.sp, modifier = Modifier.padding(16.dp),

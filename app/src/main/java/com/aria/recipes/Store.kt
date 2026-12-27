@@ -44,6 +44,8 @@ object Store {
     fun init(ctx: Context) {
         root = File(ctx.filesDir, "recipes").apply { mkdirs() }
         recipes += root.listFiles().orEmpty().mapNotNull { d ->
+            // A draft whose app was killed before Save: photos and no recipe.json, never cleaned up otherwise.
+            if (!File(d, "recipe.json").exists()) { d.deleteRecursively(); return@mapNotNull null }
             runCatching { Recipe.fromJson(JSONObject(File(d, "recipe.json").readText())) }.getOrNull()
         }.sortedBy { it.name.lowercase() }
         // Once, on the update that brought automatic categories: fill them in where a recipe has none.
@@ -122,7 +124,19 @@ object Store {
 
     /** Downloads a web picture into [into], returning its file name. */
     fun download(url: String, into: File) =
-        writePhoto(decode(ImageDecoder.createSource(ByteBuffer.wrap(fetch(url).use { it.readBytes() })), 1600), into, 1600)
+        writePhoto(decode(ImageDecoder.createSource(ByteBuffer.wrap(fetch(url).use { it.readCapped() })), 1600), into, 1600)
+
+    /** A recipe page or picture is well under this; a shared link to a video or an endless stream isn't read whole. */
+    private fun java.io.InputStream.readCapped(max: Int = 15 shl 20): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 shl 10)
+        while (true) {
+            val n = read(buf).takeIf { it >= 0 } ?: break
+            out.write(buf, 0, n)
+            if (out.size() > max) error("Too big")
+        }
+        return out.toByteArray()
+    }
 
     private fun fetch(url: String) = (URL(url).openConnection() as HttpURLConnection).run {
         setRequestProperty("User-Agent", UA)
@@ -143,7 +157,7 @@ object Store {
 
     /** A recipe page fetched directly (fast path for shared links); null when it has no recipe data. */
     suspend fun fromUrl(url: String): Recipe? = withContext(Dispatchers.IO) {
-        val html = fetch(url).use { it.readBytes().toString(Charsets.UTF_8) }
+        val html = fetch(url).use { it.readCapped().toString(Charsets.UTF_8) }
         recipeFromLd(ldJsonBlocks(html), url, ogImage(html))?.let { withPhoto(it) }
     }
 
@@ -227,13 +241,15 @@ object Store {
                 val b = BitmapFactory.decodeFile(f.path) ?: return@withContext
                 val m = android.graphics.Matrix().apply { postRotate(turn.toFloat()) }
                 val r = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
-                f.outputStream().use { r.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                val tmp = File(f.path + ".tmp")
+                tmp.outputStream().use { r.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                tmp.renameTo(f) // whole, or the original stays
             }
         }
     }
 
     /** Photos of a recipe card, magazine page or screenshot: kept as originals, read on-device, split into a draft. */
-    suspend fun draftFromImages(ctx: Context, uris: List<Uri>): Recipe {
+    suspend fun draftFromImages(ctx: Context, uris: List<Uri>): Recipe = withContext(Dispatchers.Default) {
         val draft = Recipe()
         val names = withContext(Dispatchers.IO) {
             uris.mapNotNull { runCatching { importPhoto(ctx, it, dir(draft.id)) }.getOrNull() }
@@ -241,7 +257,7 @@ object Store {
         if (names.isEmpty()) error("Couldn't open the photos")
         names.forEach { straighten(ctx, File(dir(draft.id), it)) }
         val read = names.mapNotNull { readPhoto(ctx, File(dir(draft.id), it)) }
-        return recipeFromOcr(read.map { it.second }).copy(id = draft.id, photo = names.first(), photos = names,
+        recipeFromOcr(read.map { it.second }).copy(id = draft.id, photo = names.first(), photos = names,
             original = read.joinToString("\n\n") { it.first.text }.trim())
     }
 
@@ -309,11 +325,11 @@ object Store {
             texts.mapNotNull { text ->
                 val r = foreignRecipe(text)?.let(::withCategories) ?: return@mapNotNull null
                 val embedded = runCatching { JSONObject(text).optJSONArray("images")?.optString(0) }.getOrNull().orEmpty()
-                val photo = runCatching {
+                val photo = if (embedded.isEmpty()) "" else runCatching {
                     dir(r.id).mkdirs()
                     File(dir(r.id), "photo.jpg").writeBytes(Base64.getMimeDecoder().decode(embedded))
                     "photo.jpg"
-                }.getOrNull().takeIf { embedded.isNotEmpty() }.orEmpty()
+                }.getOrNull().orEmpty()
                 (if (photo.isEmpty()) withPhoto(r) else r.copy(photo = photo)).also(::write)
             }
         }
@@ -326,7 +342,7 @@ object Store {
         val used = mutableSetOf<String>()
         ZipOutputStream(ctx.contentResolver.openOutputStream(uri)!!).use { zip ->
             for (r in recipes.toList()) {
-                val base = r.name.ifBlank { "Recipe" }.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().take(80)
+                val base = r.name.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().trim('.', ' ').take(80).ifBlank { "Recipe" } // no "..", nor names Windows can't make
                 val folder = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { used.add(it.lowercase()) }
                 zip.putNextEntry(ZipEntry("$folder/recipe.json"))
                 zip.write(r.toJson().toString(2).toByteArray())

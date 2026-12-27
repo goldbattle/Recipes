@@ -76,7 +76,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -687,7 +686,6 @@ private fun RecipeEdit(start: Recipe) {
         TextAction("Save", bold = true) {
             val saved = r.copy(name = r.name.trim().ifBlank { "Untitled Recipe" }, categories = catList())
             Store.save(saved)
-            Store.cleanup(saved.id) // a photo replaced or cropped
             Nav.show(saved)
         }
     }, top = { if (r.photos.isNotEmpty()) Originals(r) }) {

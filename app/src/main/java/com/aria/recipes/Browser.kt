@@ -89,7 +89,6 @@ import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
-/** Built-in start page: a recipe search and a list of popular recipe sites. */
 /** Sites on the start page, for finding something new. */
 private val SITES = listOf(
     "Allrecipes" to "allrecipes.com", "Serious Eats" to "seriouseats.com", "BBC Good Food" to "bbcgoodfood.com",
@@ -110,7 +109,6 @@ object Web {
     var progress by mutableIntStateOf(100)
     /** Recipe detected on the current page, ready to save with one tap. */
     var found by mutableStateOf<Recipe?>(null)
-    var canBack by mutableStateOf(false)
     var canForward by mutableStateOf(false)
     /** Recipe being reviewed under the page before it's saved; null = not reviewing. */
     var draft by mutableStateOf<Recipe?>(null)
@@ -194,7 +192,6 @@ fun createWebView(ctx: Context) = WebView(ctx).apply {
             if (Web.fresh && url != "about:blank") { view.clearHistory(); Web.fresh = false }
             if (!sameUrl(url, Web.url)) Web.found = null
             Web.url = url
-            Web.canBack = view.canGoBack()
             Web.canForward = view.canGoForward()
             detect(view)
         }
@@ -410,13 +407,13 @@ fun BrowserScreen(web: WebView) {
     }
 }
 
+/** "Www.Example.com" and "example.com" are the same site. */
+fun site(source: String) = source.trim().lowercase().removePrefix("www.")
+
 /**
  * Sites your recipes came from with how many each, the one you added or cooked from most recently
  * first, so the start page follows what you actually use.
  */
-/** "Www.Example.com" and "example.com" are the same site. */
-fun site(source: String) = source.trim().lowercase().removePrefix("www.")
-
 fun recentSites(recipes: List<Recipe>, max: Int = 8): List<Pair<String, Int>> {
     fun added(r: Recipe) = runCatching {
         java.time.LocalDateTime.parse(r.created, Recipe.STAMP).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
