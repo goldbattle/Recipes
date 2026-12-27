@@ -7,7 +7,8 @@ yourself.
 
 <p align="center"><img src="docs/screenshots/list.png" width="200" alt="Recipe list with categories"> <img src="docs/screenshots/ingredients.png" width="200" alt="Ingredients, scaled and crossed off"> <img src="docs/screenshots/directions.png" width="200" alt="Directions with a timer link"></p>
 <p align="center"><img src="docs/screenshots/history.png" width="200" alt="Cooking history"> <img src="docs/screenshots/start.png" width="200" alt="Browser start page: search and your sites"> <img src="docs/screenshots/browser.png" width="200" alt="Browser with a detected recipe"></p>
-<p align="center"><img src="docs/screenshots/review.png" width="200" alt="Reviewing a recipe under the page"> <img src="docs/screenshots/prompt.png" width="200" alt="Cooking this now?"> <img src="docs/screenshots/settings.png" width="200" alt="Backup and migrate"></p>
+<p align="center"><img src="docs/screenshots/review.png" width="200" alt="Reviewing a recipe under the page"> <img src="docs/screenshots/scan.png" width="200" alt="A scanned recipe card pinned above the editor"> <img src="docs/screenshots/crop.png" width="200" alt="Cropping the recipe's photo"></p>
+<p align="center"><img src="docs/screenshots/prompt.png" width="200" alt="Cooking this now?"> <img src="docs/screenshots/settings.png" width="200" alt="Backup and migrate"></p>
 
 ## Features
 
@@ -17,10 +18,13 @@ yourself.
   start page with a search, the sites your recipes come from (most recently used first; swipe to hide) and popular sites.
 - **Share anything to the app.** A link is downloaded and parsed; text (a recipe from a family member) is split into
   ingredients and directions. The original text and photos are kept with the recipe, so nothing is lost to a bad parse.
-- **Scan a recipe card or magazine page** with the camera (front, back, next page) or from your photos. It's read on
-  the phone, nothing is uploaded, and two-column magazine layouts are read in the right order. The editor keeps the
-  photos pinned above the fields so you can pinch, zoom and flip between pages while you fix anything it misread.
-  Printed recipes work well; handwriting is hit and miss.
+- **Scan a recipe card, printout, magazine page or the back of a packet** with the camera (front, back, next page)
+  or from your photos. It's read on the phone, nothing is uploaded. Sideways photos are turned upright, two-column
+  magazine layouts are read in the right order, and details boxes (prep and cook times, servings) are picked up.
+  The editor keeps the photos pinned above the fields so you can pinch, zoom and flip between pages while you fix
+  anything it misread. Printed recipes work well; handwriting is hit and miss.
+- **Crop a photo** to use as the recipe's picture: the dish photo on a printout, or a closer crop of your own.
+  The whole picture is kept, so you can widen the crop again later.
 - **Cooking view.** Ingredients and directions on the first screen, swipe between tabs, tap to cross off, the current
   step highlighted, and the screen kept awake. Scale ½× to 4×: every amount in a line scales and is shown bold,
   including conversions like "1 pound (455g)" or "about 3 1/2 cups". Times like "1 hour 35 minutes" start a timer.
@@ -39,7 +43,17 @@ Build it with `./gradlew assembleRelease` and sideload `app/build/outputs/apk/re
 (Android 10 or newer).
 
 The screenshots come from an emulator loaded with a backup and made-up cooking history:
-`tools/load_demo.sh "Recipes Backup.zip"` (see [tools/demo_data.py](tools/demo_data.py)).
+`tools/load_demo.sh "Recipes Backup.zip"` (see [tools/demo_data.py](tools/demo_data.py)). The scanned card is made up.
+
+## Development
+
+- `./gradlew testDebugUnitTest` runs the parser tests.
+- `tools/e2e.sh` scores imports against a local, git-ignored `e2e/` folder: one folder per case holding the input
+  (photos, a saved `page.html` or a `description.txt`) and an `expected.json` written by hand (`title`, `servings`,
+  `ingredients`, `directions`). It's kept out of the repo because the pages and photos belong to other people.
+  `tools/e2e.sh ocr <serial>` re-reads the photos with ML Kit on an emulator.
+- `tools/release_check/check.sh <serial>` installs the shrunk release APK on an emulator and runs it through
+  imports, sharing, a restart and an upgrade. Run it before releasing (see [CLAUDE.md](CLAUDE.md)).
 
 ## Privacy
 
