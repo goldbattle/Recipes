@@ -359,7 +359,7 @@ fun parseText(text: String): Recipe {
 
 /** "Prep Time 5 minutes", "Cook: 2 hours": a recipe card's details box. */
 private val TIME_LINE = Regex("""^(Prep|Cook|Total|PREP|COOK|TOTAL)(?:\s+(?:[Tt]ime|TIME)\s*:?|\s*:)\s*(\d.*(?:min|hour|hr|MIN|HOUR|HR).*)$""")
-/** "Course Beverages", "Author Brandie Skibinski": details worth keeping, not part of the method. */
+/** "Course Beverages", "Author Sam Cook": details worth keeping, not part of the method. */
 private val META_LINE = Regex("""(?i)^(?:course|cuisine|author|keywords?)\b\s*:?\s*\S""")
 
 /** "CALORIES 160; FAT 7.4g (sat 4.5g, mono 2.1g)" and its wrapped lines. */
@@ -624,7 +624,7 @@ fun readPage(read: List<List<List<OcrLine>>>): OcrPage {
     val heights = all.map { it.bottom - it.top }.sorted()
     fun caps(b: List<OcrLine>) = b.sumOf { l -> l.text.count(Char::isUpperCase) }.let { up -> up > 0 && up >= 8 * b.sumOf { l -> l.text.count(Char::isLowerCase) } } // "26 CoOKING LIGHT"
     val aside = if (bs.all(::caps)) emptySet() else bs.filter(::caps).flatten().toSet()
-    // The biggest print, or else (a typed card) a short line in capitals at the top: "POUND CAKE", not "BY DAVID BONOM".
+    // The biggest print, or else (a typed card) a short line in capitals at the top: "POUND CAKE", not "BY JANE SMITH".
     val title = all.filter { it.confidence >= 0.6f && it.text.count(Char::isLetter) >= 4 && it.text.length <= 60 && !STEP_NUM.containsMatchIn(it.text) }
         .maxByOrNull { it.bottom - it.top }
         ?.takeIf { it.bottom - it.top >= heights[heights.size / 2] * 1.3 }
