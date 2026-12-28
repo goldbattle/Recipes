@@ -45,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,7 +60,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.IntentCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -296,6 +299,29 @@ private val MIGRATE = listOf(
 )
 
 @Composable
+private fun Storage() {
+    val ctx = LocalContext.current
+    var sizes by remember { mutableStateOf<List<Pair<Recipe, Long>>?>(null) }
+    LaunchedEffect(Unit) { sizes = withContext(Dispatchers.IO) { Store.sizes() } } // fresh each time Settings opens
+    fun size(b: Long) = android.text.format.Formatter.formatShortFileSize(ctx, b)
+    var all by remember { mutableStateOf(false) }
+    SectionHeader("Storage")
+    Group {
+        val s = sizes
+        Cell("Recipes and photos", s?.let { size(it.sumOf { p -> p.second }) } ?: "…")
+        s?.sortedByDescending { it.second }?.take(if (all) s.size else 5)?.forEach { (r, b) ->
+            Hairline()
+            Cell(r.name.ifBlank { "Untitled" }, size(b), subtitle = listOfNotNull(
+                "${r.photos.size} original${if (r.photos.size == 1) "" else "s"}".takeIf { r.photos.isNotEmpty() },
+                "${r.history.sumOf { it.photos.size }} cooking photos".takeIf { r.history.any { it.photos.isNotEmpty() } },
+            ).joinToString(" · ").ifEmpty { null }) { Nav.show(r) }
+        }
+        if (s != null && s.size > 5) { Hairline(); Cell(if (all) "Show Fewer" else "Show All ${s.size}", color = C.tint) { all = !all } }
+    }
+    Footnote("Kept on this phone only, largest first. Scanned originals take the most room: tap a recipe, then remove photos you don't need in its editor or under History.")
+}
+
+@Composable
 private fun SettingsScreen() {
     val ctx = LocalContext.current
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -331,6 +357,7 @@ private fun SettingsScreen() {
                 "A backup is a .zip with a folder per recipe: recipe.json plus its photos, originals and cooking-history pictures. " +
                     "Restoring a backup replaces those recipes here and leaves any others alone, so restoring twice doesn't duplicate them.",
             )
+            Storage()
             SectionHeader("Migrate")
             Group {
                 MIGRATE.forEachIndexed { i, (app, _) ->

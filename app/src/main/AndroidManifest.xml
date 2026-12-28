@@ -5,10 +5,11 @@
     <!-- Tapping "10 minutes" in a step starts a timer in the Clock app. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
+    <!-- No Android cloud backup: photos go over its 25 MB limit and it then quietly stops. Backups are the .zip in Settings. -->
     <application
         android:name=".App"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"

@@ -57,6 +57,9 @@ object Store {
     }
 
     fun dir(id: String) = File(root, id)
+
+    /** Bytes on the phone per recipe (its folder: recipe.json and every photo). Reads the disk: off the main thread. */
+    fun sizes(): List<Pair<Recipe, Long>> = recipes.toList().map { r -> r to dir(r.id).walk().filter { it.isFile }.sumOf { it.length() } }
     fun file(r: Recipe, name: String) = File(dir(r.id), name)
     operator fun get(id: String?) = recipes.firstOrNull { it.id == id }
     fun byUrl(url: String) = recipes.firstOrNull { sameUrl(it.sourceUrl, url) }
